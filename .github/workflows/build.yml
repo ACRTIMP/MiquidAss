@@ -35,7 +35,12 @@ jobs:
           bash ./gradlew :hook:dependencies --configuration debugCompileClasspath --console=plain > dependency-reports/hook-compile.txt
           bash ./gradlew :core:dependencies --configuration testRuntimeClasspath --console=plain > dependency-reports/core-tests.txt
       - name: Test, lint, and build
-        run: bash ./gradlew :core:test :app:lintDebug :app:assembleDebug --stacktrace
+        run: |
+          set -o pipefail
+          bash ./gradlew :core:test :app:lintDebug :app:assembleDebug --stacktrace 2>&1 | tee build.log
+      - name: Summarize build failure
+        if: failure()
+        run: python3 tools/summarize_build.py
       - name: Check module packaging
         run: python3 tools/check_apk.py app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
@@ -51,4 +56,5 @@ jobs:
             core/build/reports/tests/
             app/build/reports/lint-results-debug.*
             dependency-reports/
+            build.log
           if-no-files-found: ignore
