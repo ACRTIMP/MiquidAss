@@ -1,4 +1,11 @@
-# alpha04 placement contract
+# alpha05 placement contract
+
+Alpha05 removes the two whole-method replacements for clock calculation and the screen-on/off
+binder. Sixteen interceptors remain. See [lifecycle correction and validation](clock-lifecycle.md).
+The translated capacity algorithm, resource maximum, privacy filtering and interface UI are
+unchanged. The host initializes clock geometry/cache and executes its own transition cleanup.
+
+## Alpha04 baseline
 
 Alpha04 adds the translated [HyperOS 3 capacity pipeline](hyper3-capacity.md), matching section
 gaps and scoped removal of H4 row stacking / NUMBER-mode alpha. Eighteen interception points

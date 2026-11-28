@@ -20,23 +20,17 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         val strategy = loader.loadClass("com.miui.systemui.notification.view.strategy.KeyguardNotificationListStateStrategy")
         val stackStrategy = loader.loadClass("com.miui.systemui.notification.view.strategy.KeyguardNotificationStackStateStrategy")
         val info = loader.loadClass("com.miui.systemui.notification.view.KeyguardNotifStackStatusInfo")
-        val screenBinder = loader.loadClass("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder\$\$ExternalSyntheticLambda9")
         val resolvedCount = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$bind\$2\$2\$resolvedMaxNotifications\$1")
-        val clock = loader.loadClass("com.android.keyguard.interactor.KeyguardClockNotifInteractor")
         val production = factory.getDeclaredMethod("invoke")
         val position = vm.getDeclaredMethod("positionWithoutMinScrollRange", Float::class.javaPrimitiveType)
         val initial = strategy.getDeclaredMethod("calculateTargetYPosition", info)
         val change = strategy.getDeclaredMethod("calculateTargetYPosition", info, info)
         val stackInitial = stackStrategy.getDeclaredMethod("calculateTargetYPosition", info)
         val stackChange = stackStrategy.getDeclaredMethod("calculateTargetYPosition", info, info)
-        val screen = screenBinder.getDeclaredMethod("invoke", Any::class.java)
         val count = resolvedCount.getDeclaredMethod("invoke", Any::class.java, Any::class.java,
             Any::class.java, Any::class.java)
-        val squeeze = clock.getDeclaredMethod("calculateClockSqueezeInternal")
         listOf("f\$0", "f\$1", "f\$2").forEach { factory.getDeclaredField(it) }
-        screenBinder.getDeclaredField("\$r8\$classId")
         info.getDeclaredField("isNotifEmpty")
-        val unit = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
         val flows = HostFlows(loader)
         val capacity = Hyper3CapacityAdapter(loader, access, engine::log).also { it.preflight() }
         val capacityFactory = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
@@ -140,17 +134,10 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 // H4 inserts a resolver that replaces it with its own count on keyguard.
                 if (activeBounds() == null) null else Replacement(chain.getArg(0))
             }
-            replace(screen, "screen-scroll") { chain ->
-                // Only classId=2 collects showDefaultStatusWhenScreenOffOn in this build.
-                // H3 has no such bottom-origin scroll animation; its panel/AOD animation stays.
-                if (access.field(requireNotNull(chain.thisObject), "\$r8\$classId") != 2 ||
-                    activeBounds() == null) null else Replacement(unit)
-            }
-            replace(squeeze, "clock-extrusion") { _ ->
-                // This H4-only notification extrusion calculation has nullable results.
-                // Retain the existing clock/theme and keyguard/AOD scaling paths instead.
-                if (activeBounds() == null) null else Replacement(null)
-            }
+            // Clock calculation and the screen-on/off binder execute entirely in the host.
+            // They initialize theme geometry/cache and perform animation cleanup, alpha,
+            // scroll protection and lifecycle notifications. The position/strategy adapters
+            // above supply their existing geometry inputs; do not replace their lifecycle.
         }
     }
 

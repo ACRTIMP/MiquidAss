@@ -1,5 +1,9 @@
 # HyperOS 3 layout provenance and HyperOS 4 adapters
 
+Alpha05 removes entries 6/7 below (screen-scroll and clock-extrusion suppression). They skipped
+initialization and lifecycle work as well as layout calculations. The host methods now execute
+normally. See [clock lifecycle correction](clock-lifecycle.md). Other alpha04 rules are unchanged.
+
 Alpha04 supersedes the alpha03 sizing reuse below with a translated capacity pipeline.
 See [exact methods, height/space rules and H4 isolation](hyper3-capacity.md).
 The sections below describe the alpha03 baseline retained by this adapter; claims that the

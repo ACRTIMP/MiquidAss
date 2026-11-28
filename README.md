@@ -11,7 +11,7 @@ Application ID: `com.forgetwolf.miquidass`. Scope: `com.android.systemui` only.
 
 ## Current development build
 
-This is **alpha04**, not a completed HyperOS 3 restoration.
+This is **alpha05**, not a completed HyperOS 3 restoration.
 
 * Top-down placement: experimental Android 17 **LIST** adapter reconnecting retained HyperOS 3
   clock/placeholder bounds and notification sizing. CLASSIC and NATIVE share the adapter.
@@ -19,6 +19,8 @@ This is **alpha04**, not a completed HyperOS 3 restoration.
   See [port provenance and adapter boundaries](docs/hyper3-port.md). No fixed display position.
   Alpha04 translates the old capacity/compact-height rules and isolates new per-row stacking;
   see [capacity-port details](docs/hyper3-capacity.md). It retains finite capacity and privacy filtering.
+  Alpha05 restores the host clock calculation and screen-on/off lifecycle callbacks;
+  see [lifecycle correction](docs/clock-lifecycle.md).
 * HyperOS 3 native card rendering: not available yet. Its switch is disabled and the module
   does not modify cards, icons, themes, framework files or notification-style settings.
 * Preferences are latched by SystemUI on process startup. App-side framework connection/sync
@@ -32,8 +34,8 @@ The placement interception and media/clock interaction require device verificati
 
 GitHub Actions verification passed for code commit `a53b354`:
 [tests, lint, debug APK assembly and module packaging checks](https://github.com/ACRTIMP/MiquidAss/actions/runs/46151695447).
-That result covers alpha01. Alpha04 adds a translated capacity pipeline and scoped linear-row
-adapters; its workflow result must be checked separately.
+That result covers alpha01. Alpha05 retains the alpha04 capacity pipeline and restores host clock
+and screen transition execution; its workflow result must be checked separately.
 Device behavior remains unverified.
 
 GitHub Actions runs architecture checks, JVM tests, Android lint, and debug APK assembly.

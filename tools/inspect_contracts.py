@@ -105,7 +105,6 @@ def main():
     stack = host("com.miui.systemui.notification.view.strategy.KeyguardNotificationStackStateStrategy")
     info = host("com.miui.systemui.notification.view.KeyguardNotifStackStatusInfo")
     vm = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel")
-    screen = host("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder$$ExternalSyntheticLambda9")
     count = host("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder$bind$2$2$resolvedMaxNotifications$1")
     keyguard = host("com.android.systemui.keyguard.domain.interactor.KeyguardInteractor")
     required_methods = [
@@ -115,9 +114,7 @@ def main():
         (strategy, "calculateTargetYPosition", "(" + info * 2 + ")F"),
         (stack, "calculateTargetYPosition", "(" + info + ")F"),
         (stack, "calculateTargetYPosition", "(" + info * 2 + ")F"),
-        (screen, "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;"),
         (count, "invoke", "(" + "Ljava/lang/Object;" * 4 + ")Ljava/lang/Object;"),
-        (host("com.android.keyguard.interactor.KeyguardClockNotifInteractor"), "calculateClockSqueezeInternal", "()Lcom/miui/interfaces/keyguard/data/ClockResult;"),
         (host("com.android.systemui.shade.NotificationPanelViewController"), "getKeyguardNotificationStaticPadding", "()I"),
         (host("com.android.systemui.keyguard.ui.viewmodel.KeyguardRootViewModel"), "onNotificationContainerBoundsChanged", "(FZ)V"),
         (host("com.android.keyguard.injector.KeyguardClockInjector"), "getClockBottom", "()I"),
@@ -127,7 +124,6 @@ def main():
         (info, "isNotifEmpty", "Z"),
         (factory, "f$0", "Ldagger/Lazy;"), (factory, "f$1", "Ldagger/Lazy;"),
         (factory, "f$2", host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel")),
-        (screen, "$r8$classId", "I"),
         (keyguard, "notificationContainerBounds$delegate", "Lkotlin/Lazy;"),
         (vm, "settingsRepository", host("com.miui.systemui.notification.data.repository.MiuiKeyguardNotificationSettingsRepository")),
     ]
