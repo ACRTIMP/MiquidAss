@@ -10,4 +10,6 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":legacy"))
     compileOnly(libs.libxposed.api)
+    testImplementation(libs.junit)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
 }

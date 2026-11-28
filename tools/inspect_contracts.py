@@ -106,6 +106,8 @@ def main():
     vm = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel")
     interactor = host("com.miui.systemui.notification.domain.interactor.MiuiKeyguardNotificationInteractor")
     required_methods = [
+        (host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel$$ExternalSyntheticLambda0"), "invoke", "()Ljava/lang/Object;"),
+        (vm, "positionWithoutMinScrollRange", "(F)F"),
         (bounds, "computeNotifTopWithoutMinScrollRange", "(FFF)F"),
         (bounds, "<init>", "(Lkotlinx/coroutines/CoroutineScope;" + "Ldagger/Lazy;" * 4 +
          "Lcom/android/systemui/statusbar/notification/stack/domain/interactor/SharedNotificationContainerInteractor;)V"),

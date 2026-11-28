@@ -15,6 +15,7 @@ The project's own distribution license has not yet been selected by the owner.
 | [libxposed service 102](https://github.com/libxposed/service/blob/master/LICENSE) | Apache-2.0 | Permissive | App |
 | [Gradle 9.7.1](https://github.com/gradle/gradle/blob/v9.7.1/LICENSE) / Android Gradle Plugin | Apache-2.0 main license; bundled components retain their licenses | Permissive main license; inspect bundled notices separately | Build only; wrapper in repository |
 | [JUnit 4.13.2](https://github.com/junit-team/junit4/blob/r4.13.2/LICENSE-junit.txt) | EPL-1.0 | Limited/weak copyleft for covered code; it is only a test dependency here and not an App runtime dependency | Tests only |
+| kotlinx-coroutines-core 1.10.2 | Apache-2.0 | Permissive | Additional hook JVM regression-test dependency; host-flow adapter has no coroutine runtime dependency |
 
 Exact direct versions are in `gradle/libs.versions.toml`. Transitive dependencies are resolved
 by Gradle and must be included when producing release notices. The checked-in Gradle wrapper

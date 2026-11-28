@@ -11,7 +11,7 @@ Application ID: `com.forgetwolf.miquidass`. Scope: `com.android.systemui` only.
 
 ## Current development build
 
-This is **alpha01**, not a completed HyperOS 3 restoration.
+This is **alpha02**, not a completed HyperOS 3 restoration.
 
 * Top-down placement: experimental Android 17 **LIST** adapter. Uses current clock/placeholder
   bounds and scrim padding; no fixed display position or card-size override. CLASSIC and NATIVE
@@ -29,6 +29,8 @@ The placement interception and media/clock interaction require device verificati
 
 GitHub Actions verification passed for code commit `a53b354`:
 [tests, lint, debug APK assembly and module packaging checks](https://github.com/ACRTIMP/MiquidAss/actions/runs/46151695447).
+That result covers alpha01. Alpha02 adds an observable wake/AOD boundary refresh and its regression
+test; its workflow result must be checked separately.
 Device behavior remains unverified.
 
 GitHub Actions runs architecture checks, JVM tests, Android lint, and debug APK assembly.
