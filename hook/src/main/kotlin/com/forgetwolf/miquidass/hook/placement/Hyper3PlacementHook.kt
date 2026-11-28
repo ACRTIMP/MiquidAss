@@ -7,6 +7,7 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook.Replacement
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3BoundsBinding
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3CapacityAdapter
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3Visibility
+import com.forgetwolf.miquidass.hook.placement.port.Hyper3StateSource
 import android.view.View
 
 /** HyperOS 3 retained implementation + HyperOS 4 call-site adapters. See docs/hyper3-port.md. */
@@ -32,6 +33,15 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         listOf("f\$0", "f\$1", "f\$2").forEach { factory.getDeclaredField(it) }
         info.getDeclaredField("isNotifEmpty")
         val flows = HostFlows(loader)
+        val stateMap = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel\$currentsStackState_delegate\$lambda\$38\$\$inlined\$map\$1")
+        val collectorType = loader.loadClass("kotlinx.coroutines.flow.FlowCollector")
+        val collectState = stateMap.getDeclaredMethod("collect", collectorType, loader.loadClass("kotlin.coroutines.Continuation"))
+        stateMap.getDeclaredField("\$r8\$classId")
+        val stateType = loader.loadClass("com.miui.systemui.notification.data.KeyguardNotificationState")
+        val stateSource = Hyper3StateSource(collectorType, stateType.getField("LIST").get(null),
+            stateType.getField("NUMBER").get(null), { activeBounds() != null },
+            { engine.log("hyper3.state: NUMBER -> LIST before native publication") },
+            { engine.failure("hyper3.state-source", it) })
         val capacity = Hyper3CapacityAdapter(loader, access, engine::log).also { it.preflight() }
         val capacityFactory = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
         val calculateCapacity = capacityFactory.getDeclaredMethod("invoke", Any::class.java, Any::class.java)
@@ -62,6 +72,12 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         fun oldRowsActive() = capacity.ready && activeBounds() != null
 
         return engine.transaction("placement.hyper3") {
+            arguments(collectState, "list-state-source") { chain ->
+                // classId=0 is the current-state producer. Other merged R8 branches
+                // publish heights/booleans and must remain untouched.
+                if ((access.field(requireNotNull(chain.thisObject), "\$r8\$classId") as Number).toInt() != 0) null
+                else arrayOf(stateSource.collector(chain.getArg(0)), chain.getArg(1))
+            }
             replace(calculateCapacity, "capacity") { chain ->
                 if (activeBounds() == null) null else {
                     val countValue = try {

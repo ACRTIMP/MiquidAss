@@ -105,9 +105,12 @@ def main():
     stack = host("com.miui.systemui.notification.view.strategy.KeyguardNotificationStackStateStrategy")
     info = host("com.miui.systemui.notification.view.KeyguardNotifStackStatusInfo")
     vm = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel")
+    state_map = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel$currentsStackState_delegate$lambda$38$$inlined$map$1")
+    state = host("com.miui.systemui.notification.data.KeyguardNotificationState")
     count = host("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder$bind$2$2$resolvedMaxNotifications$1")
     keyguard = host("com.android.systemui.keyguard.domain.interactor.KeyguardInteractor")
     required_methods = [
+        (state_map, "collect", "(Lkotlinx/coroutines/flow/FlowCollector;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"),
         (factory, "invoke", "()Ljava/lang/Object;"),
         (vm, "positionWithoutMinScrollRange", "(F)F"),
         (strategy, "calculateTargetYPosition", "(" + info + ")F"),
@@ -121,6 +124,8 @@ def main():
         (host("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder$$ExternalSyntheticLambda0"), "invoke", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
     ]
     required_fields = [
+        (state_map, "$r8$classId", "I"),
+        (state, "LIST", state), (state, "NUMBER", state),
         (info, "isNotifEmpty", "Z"),
         (factory, "f$0", "Ldagger/Lazy;"), (factory, "f$1", "Ldagger/Lazy;"),
         (factory, "f$2", host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel")),

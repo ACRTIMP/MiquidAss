@@ -1,4 +1,11 @@
-# alpha05 placement contract
+# alpha06 placement contract
+
+Alpha06 adds one current-state producer adapter (seventeen interceptors). While the published
+legacy LIST binding is active, NUMBER is normalized to LIST before native state publication.
+See [scope, evidence and verification limits](notification-state-source.md). Configured STACK /
+NUMBER and the host's internal AOD STACK are preserved. Clock visibility still uses real counts.
+
+## Alpha05 baseline
 
 Alpha05 removes the two whole-method replacements for clock calculation and the screen-on/off
 binder. Sixteen interceptors remain. See [lifecycle correction and validation](clock-lifecycle.md).

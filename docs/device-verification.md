@@ -10,7 +10,7 @@ each other's behavior.
 2. Baseline: restart SystemUI with the switch off. Check that shade, awake keyguard, AOD and
    classic/native style retain the previous behavior.
 3. Choose LIST in system settings. Enable top-down placement, confirm sync, restart SystemUI.
-   Collect `MiquidAss` framework logs: sixteen interceptors should install. Confirm the
+   Collect `MiquidAss` framework logs: seventeen interceptors should install. Confirm the
    "hyper3: clock bounds and translated capacity connected" line. Repeat AOD -> wake at least
    three times without changing notifications: source wiring must stay active and clock scaling
    must remain continuous. Compare wallpaper visibility against the switch-off baseline.
