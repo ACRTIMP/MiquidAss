@@ -20,17 +20,16 @@ Exact direct versions are in `gradle/libs.versions.toml`. Transitive dependencie
 by Gradle and must be included when producing release notices. The checked-in Gradle wrapper
 comes from Gradle v8.11.1; its JAR contains `META-INF/LICENSE` and the distribution checksum is pinned.
 GitHub Actions also uses actions/checkout, actions/setup-java, actions/upload-artifact,
-android-actions/setup-android and gradle/actions/setup-gradle as CI tooling.
+and gradle/actions/setup-gradle as CI tooling. Android SDK is provided by the hosted runner.
 
-Their configured versions (checkout/setup-java/upload-artifact **v4**, setup-android **v3**,
-setup-gradle **v4**) use MIT for their principal code, with third-party components retaining
+Their configured versions (checkout/setup-java/upload-artifact **v4**, setup-gradle **v4**)
+use MIT for their principal code, with third-party components retaining
 their notices. They are CI tools, not packaged App libraries. In particular, setup-gradle's
 **v4** license was checked; do not infer it from a newer `main` branch or upgrade without review.
 
 License links: [checkout v4](https://github.com/actions/checkout/blob/v4/LICENSE),
 [setup-java v4](https://github.com/actions/setup-java/blob/v4/LICENSE),
 [upload-artifact v4](https://github.com/actions/upload-artifact/blob/v4/LICENSE),
-[setup-android](https://github.com/android-actions/setup-android/blob/main/LICENSE),
 [setup-gradle v4](https://github.com/gradle/actions/blob/v4/LICENSE).
 
 "Permissive" does not mean no conditions: preserve applicable license/copyright/NOTICE texts
