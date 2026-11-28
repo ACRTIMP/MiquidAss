@@ -131,6 +131,44 @@ def main():
         (keyguard, "notificationContainerBounds$delegate", "Lkotlin/Lazy;"),
         (vm, "settingsRepository", host("com.miui.systemui.notification.data.repository.MiuiKeyguardNotificationSettingsRepository")),
     ]
+    row = host("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow")
+    view = host("com.android.systemui.statusbar.notification.row.ExpandableView")
+    algorithm = host("com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm")
+    stacking = host("com.miui.systemui.notification.domain.interactor.NotificationStackingInteractor")
+    view_base = host("com.miui.systemui.notification.row.ExpandableViewBase")
+    row_info = host("com.miui.systemui.notification.view.NotificationRowStackingInfo")
+    calculator = host("com.android.systemui.statusbar.notification.stack.NotificationStackSizeCalculator")
+    panel = host("com.android.keyguard.panel.KeyguardPanelViewController")
+    gxzw = host("com.miui.keyguard.biometrics.fod.MiuiGxzwUtils")
+    required_methods += [
+        (algorithm, "getGapHeightForChild", "(" + view * 2 + ")F"),
+        (algorithm, "getGapForLocation", "(FZZ)F"),
+        (calculator, "isShowable", "(" + view + "Z)Z"),
+        (row, "getEntry", "()Lcom/android/systemui/statusbar/notification/collection/NotificationEntry;"),
+        (row, "setSaveSpaceOnLockscreen", "(Z)V"),
+        (row, "isPromotedOngoing", "()Z"),
+        (host("com/android/systemui/statusbar/notification/collection/NotificationEntry"), "isStickyAndNotDemoted", "()Z"),
+        (host("com.miui.systemui.widget.PropertiesFrameLayout"), "getMinHeight", "(Z)I"),
+        (host("com.miui.systemui.interfacesmanager.InterfacesImplManager"), "getImpl", "(Ljava/lang/Class;)Ljava/lang/Object;"),
+        (host("com.android.keyguard.injector.KeyguardPanelViewInjector"), "getKeyguardPanelViewController", "()" + panel),
+        (gxzw, "caculateGxzwIconSize", "(Landroid/content/Context;)V"),
+        (host("com.miui.systemui.util.BaseKeyguardUtils"), "isGxzwLowPosition", "()Z"),
+        (stacking, "calculateStackingInfo", "(" + view_base + "FFZF)" + row_info),
+        (stacking, "updateChildStackingInfo", "(" + view_base + "FF)" + row_info),
+        (stacking, "updateParentStackingInfo", "(" + view_base + "FF)" + row_info),
+        (stacking, "handleHeader", "(FFFF)" + row_info),
+        (stacking, "calculateKeyguardNotifTop", "(FFF)F"),
+        (host("com.miui.systemui.notification.view.animator.NormalNotificationsVisibleAnimatorImpl"), "updateAlpha", "(FZ)V"),
+        (host("com.miui.systemui.notification.view.NotificationNumStateView"), "setNumStateAlpha", "(F)V"),
+    ]
+    required_fields += [
+        (algorithm, "mHostView", host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")),
+        (host("com.android.systemui.statusbar.notification.collection.ListEntry"), "bucket", "I"),
+        (calculator, "saveSpaceOnLockscreen", "Z"),
+        (gxzw, "GXZW_ICON_Y", "I"), (gxzw, "mGxzwIconYOffset", "I"),
+        (host("com.miui.utils.configs.MiuiConfigs"), "GXZW_SENSOR", "Z"),
+        (row_info, "EMPTY", row_info),
+    ]
     missing = [" ".join(item) for item in required_methods if item not in found["methods"]]
     missing += [" ".join(item) for item in required_fields if item not in found["fields"]]
     print(json.dumps({"structural_contract": "PASS" if not missing else "FAIL",

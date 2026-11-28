@@ -41,6 +41,23 @@ class BaseHook(private val module: XposedModule) {
     inner class Installation(private val id: String) : AutoCloseable {
         internal val handles = mutableListOf<XposedInterface.HookHandle>()
 
+        fun arguments(target: Executable, suffix: String, callback: (XposedInterface.Chain) -> Array<Any?>?) {
+            val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->
+                val args = try {
+                    callback(chain)
+                } catch (error: Exception) {
+                    failure("$id.$suffix", error)
+                    null
+                } catch (error: LinkageError) {
+                    failure("$id.$suffix.link", error)
+                    null
+                }
+                // The host executes exactly once, and its exceptions are not retried.
+                if (args == null) chain.proceed() else chain.proceed(args)
+            }
+            handles += handle
+        }
+
         /** Null means proceed once; Replacement(null) intentionally skips with a null result. */
         fun replace(target: Executable, suffix: String, callback: (XposedInterface.Chain) -> Replacement?) {
             val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->

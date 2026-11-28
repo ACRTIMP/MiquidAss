@@ -1,4 +1,12 @@
-# alpha03 placement contract
+# alpha04 placement contract
+
+Alpha04 adds the translated [HyperOS 3 capacity pipeline](hyper3-capacity.md), matching section
+gaps and scoped removal of H4 row stacking / NUMBER-mode alpha. Eighteen interception points
+are installed as one transaction. Source wiring below describes the alpha03 baseline.
+
+Current card rendering, privacy filtering and ranking are retained. Finite capacity and old
+fingerprint/bottom-area reservation remain; more visible cards are not guaranteed.
+Unit tests cover the portable algorithm and state restoration, not real SystemUI rendering.
 
 Alpha03 removes the alpha01/02 independent placement policy. It reconnects the retained HyperOS 3
 clock-bounds and sizing pipeline using nine H4 interception points. See the current

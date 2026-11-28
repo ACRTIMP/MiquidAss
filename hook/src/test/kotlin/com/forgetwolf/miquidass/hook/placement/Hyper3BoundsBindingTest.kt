@@ -20,7 +20,8 @@ class Hyper3BoundsBindingTest {
             val showing = MutableStateFlow(true)
             val mode = MutableStateFlow(Mode.LIST)
             val failures = mutableListOf<Throwable>()
-            val binding = Hyper3BoundsBinding(HostFlows(javaClass.classLoader!!), HostAccess()) { _, error -> failures += error }
+            val binding = Hyper3BoundsBinding(HostFlows(javaClass.classLoader!!), HostAccess(),
+                onFailure = { _, error -> failures += error })
             @Suppress("UNCHECKED_CAST")
             val state = binding.bind(system, source, showing, mode, scope) as StateFlow<Bounds>
             suspend fun awaitValue(value: Bounds) = withTimeout(3000) { state.first { it == value } }

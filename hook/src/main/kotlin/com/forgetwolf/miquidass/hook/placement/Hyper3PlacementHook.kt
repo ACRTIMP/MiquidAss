@@ -5,6 +5,9 @@ import com.forgetwolf.miquidass.hook.compat.HostFlows
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.engine.BaseHook.Replacement
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3BoundsBinding
+import com.forgetwolf.miquidass.hook.placement.port.Hyper3CapacityAdapter
+import com.forgetwolf.miquidass.hook.placement.port.Hyper3Visibility
+import android.view.View
 
 /** HyperOS 3 retained implementation + HyperOS 4 call-site adapters. See docs/hyper3-port.md. */
 class Hyper3PlacementHook(private val engine: BaseHook) {
@@ -35,8 +38,67 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         info.getDeclaredField("isNotifEmpty")
         val unit = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
         val flows = HostFlows(loader)
+        val capacity = Hyper3CapacityAdapter(loader, access, engine::log).also { it.preflight() }
+        val capacityFactory = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
+        val calculateCapacity = capacityFactory.getDeclaredMethod("invoke", Any::class.java, Any::class.java)
+        capacityFactory.getDeclaredField("f\$0")
+        val floatType = Float::class.javaPrimitiveType!!
+        val boolType = Boolean::class.javaPrimitiveType!!
+        val viewType = loader.loadClass("com.android.systemui.statusbar.notification.row.ExpandableView")
+        val gap = loader.loadClass("com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm")
+            .getDeclaredMethod("getGapHeightForChild", viewType, viewType)
+        val stacking = loader.loadClass("com.miui.systemui.notification.domain.interactor.NotificationStackingInteractor")
+        val viewBase = loader.loadClass("com.miui.systemui.notification.row.ExpandableViewBase")
+        val empty = loader.loadClass("com.miui.systemui.notification.view.NotificationRowStackingInfo").getField("EMPTY").get(null)
+        val rowCalculations = listOf(
+            stacking.getDeclaredMethod("calculateStackingInfo", viewBase, floatType, floatType, boolType, floatType),
+            stacking.getDeclaredMethod("updateChildStackingInfo", viewBase, floatType, floatType),
+            stacking.getDeclaredMethod("updateParentStackingInfo", viewBase, floatType, floatType),
+            stacking.getDeclaredMethod("handleHeader", floatType, floatType, floatType, floatType))
+        val predictedTop = stacking.getDeclaredMethod("calculateKeyguardNotifTop", floatType, floatType, floatType)
+        val normalAlpha = loader.loadClass("com.miui.systemui.notification.view.animator.NormalNotificationsVisibleAnimatorImpl")
+            .getDeclaredMethod("updateAlpha", floatType, boolType)
+        val numberAlpha = loader.loadClass("com.miui.systemui.notification.view.NotificationNumStateView")
+            .getDeclaredMethod("setNumStateAlpha", floatType)
+        normalAlpha.isAccessible = true
+        numberAlpha.isAccessible = true
+        val visibility = Hyper3Visibility(
+            { owner, alpha, animate -> normalAlpha.invoke(owner, alpha, animate); Unit },
+            { owner, alpha -> numberAlpha.invoke(owner, alpha); Unit })
+        fun oldRowsActive() = capacity.ready && activeBounds() != null
 
         return engine.transaction("placement.hyper3") {
+            replace(calculateCapacity, "capacity") { chain ->
+                if (activeBounds() == null) null else {
+                    val countValue = try {
+                        val value = capacity.calculate(access.field(requireNotNull(chain.thisObject), "f\$0"), chain.getArg(1) as Boolean)
+                        visibility.enable()
+                        value
+                    } catch (error: Exception) { capacity.invalidate(); visibility.disable(); throw error }
+                    catch (error: LinkageError) { capacity.invalidate(); visibility.disable(); throw error }
+                    Replacement(countValue)
+                }
+            }
+            replace(gap, "section-gap") { chain ->
+                if (!oldRowsActive()) null else {
+                    val algorithm = requireNotNull(chain.thisObject)
+                    val ambient = access.field(access.field(algorithm, "mHostView"), "mAmbientState")
+                    Replacement(capacity.sectionGap(algorithm, chain.getArg(0) as View,
+                        chain.getArg(1) as? View, access.number(ambient, "mFractionToShade")))
+                }
+            }
+            rowCalculations.forEach { method ->
+                replace(method, "linear-${method.name}") { _ -> if (oldRowsActive()) Replacement(empty) else null }
+            }
+            replace(predictedTop, "linear-top") { chain ->
+                if (oldRowsActive()) Replacement(chain.getArg(0)) else null
+            }
+            arguments(normalAlpha, "ordinary-visible") { chain ->
+                visibility.normalArguments(requireNotNull(chain.thisObject), (chain.getArg(0) as Number).toFloat(), chain.getArg(1) as Boolean)
+            }
+            arguments(numberAlpha, "no-number-overlay") { chain ->
+                visibility.numberArguments(requireNotNull(chain.thisObject), (chain.getArg(0) as Number).toFloat())
+            }
             after(production, "bounds-source") { chain, original ->
                 binding = null
                 val producer = requireNotNull(chain.thisObject)
@@ -49,11 +111,16 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 val mode = access.field(access.field(viewModel, "settingsRepository"), "defaultState")
                 // This restores H3's existing KeyguardInteractor -> shared-bounds connection.
                 // No sampling of interactive/AOD state and no new top/bottom arithmetic.
-                val next = Hyper3BoundsBinding(flows, access, engine::failure)
+                val next = Hyper3BoundsBinding(flows, access, { id, error ->
+                    visibility.disable()
+                    engine.failure(id, error)
+                }, { enabled ->
+                    if (!enabled) visibility.disable()
+                })
                 val result = next.bind(requireNotNull(original), source, showing, mode,
                     access.field(owner, "scope"))
                 binding = next
-                engine.log("hyper3: retained clock bounds and sizing pipeline connected; LIST only")
+                engine.log("hyper3: clock bounds and translated capacity connected; LIST only")
                 result
             }
             replace(position, "static-padding") { _ ->

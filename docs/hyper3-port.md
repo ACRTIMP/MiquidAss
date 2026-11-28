@@ -1,5 +1,10 @@
 # HyperOS 3 layout provenance and HyperOS 4 adapters
 
+Alpha04 supersedes the alpha03 sizing reuse below with a translated capacity pipeline.
+See [exact methods, height/space rules and H4 isolation](hyper3-capacity.md).
+The sections below describe the alpha03 baseline retained by this adapter; claims that the
+host sizing chain was unchanged are not sufficient for alpha04's compatibility assessment.
+
 Reference: user-provided HyperOS 3 SystemUI (Android 16, OS3.0.310.0.WNBCNXM.C11).
 Decompiled Java is an analysis representation, not Xiaomi-provided source. Decompiled trees
 and binaries stay outside Git. Alpha01/02 were independently written placement approximations;

@@ -10,7 +10,7 @@ class HostAccess {
     private val fields = ConcurrentHashMap<Key, Field>()
     private val getters = ConcurrentHashMap<Key, Method>()
 
-    fun field(owner: Any, name: String): Any = fields.getOrPut(Key(owner.javaClass, name)) {
+    private fun member(owner: Any, name: String): Field = fields.getOrPut(Key(owner.javaClass, name)) {
         var type: Class<*>? = owner.javaClass
         var found: Field? = null
         while (type != null && found == null) {
@@ -18,7 +18,12 @@ class HostAccess {
             type = type.superclass
         }
         requireNotNull(found) { "Missing ${owner.javaClass.name}.$name" }.apply { isAccessible = true }
-    }.get(owner) ?: error("Null ${owner.javaClass.name}.$name")
+    }
+
+    fun nullableField(owner: Any, name: String): Any? = member(owner, name).get(owner)
+    fun field(owner: Any, name: String): Any = nullableField(owner, name)
+        ?: error("Null ${owner.javaClass.name}.$name")
+    fun setField(owner: Any, name: String, value: Any?) = member(owner, name).set(owner, value)
 
     fun call(owner: Any, name: String): Any = getters.getOrPut(Key(owner.javaClass, name)) {
         owner.javaClass.getMethod(name).apply { isAccessible = true }

@@ -71,6 +71,12 @@ Official sources:
   references and branch replacements are listed in `docs/hyper3-port.md`. No complete decompiled
   vendor class is bundled. The legacy template port is not implemented; future imported
   code/resources need per-file provenance.
+  Alpha04 additionally contains translated HyperOS 3 capacity/space/height rules in
+  `core/.../legacy/Hyper3Capacity.kt` and their host adapter. The source methods and adaptations
+  are recorded in `docs/hyper3-capacity.md`. These are now implementation ports, not merely
+  architectural references; do not classify vendor-derived rules wholesale as MIT/Apache-2.0
+  or claim a separately verified permissive license for them. No HyperLight implementation
+  was copied, and no additional library dependency was introduced for this port.
 
 ### Reference-project license distinctions
 

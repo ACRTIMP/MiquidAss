@@ -8,6 +8,7 @@ class Hyper3BoundsBinding(
     private val flows: HostFlows,
     private val access: HostAccess,
     private val onFailure: (String, Throwable) -> Unit,
+    private val onSelection: (Boolean) -> Unit = {},
 ) {
     private val legacyValues = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, Boolean>())
     @Volatile private var published: Any? = null
@@ -25,6 +26,7 @@ class Hyper3BoundsBinding(
                     top.isFinite() && bottom.isFinite() && top > 0f && bottom > top
                 val result = if (enabled) oldBounds else baseline
                 legacyValues[result] = enabled
+                onSelection(enabled)
                 result
             } catch (error: Exception) {
                 failed = true
