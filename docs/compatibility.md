@@ -1,4 +1,11 @@
-# alpha06 placement contract
+# alpha07 placement contract
+
+Alpha07 preserves the seventeen alpha06 placement interceptors and adds eight read-only
+observers in a separate diagnostic transaction. See [capture contract](clock-diagnostics.md).
+Diagnostic failures cannot roll back placement installation. No wallpaper synchronization or
+additional layout/state correction is introduced in this build.
+
+## Alpha06 baseline
 
 Alpha06 adds one current-state producer adapter (seventeen interceptors). While the published
 legacy LIST binding is active, NUMBER is normalized to LIST before native state publication.

@@ -1,5 +1,9 @@
 # Manual device verification
 
+Alpha07 is diagnostic: follow the [same-process state capture procedure](clock-diagnostics.md).
+Expect seventeen placement interceptors plus eight independent diagnostic interceptors, and
+`MiquidAssDiag` installation status in logcat. Framework verbose logging is not required.
+
 Installation and SystemUI restart are user-controlled; build/CI scripts never perform them.
 Keep the ability to disable MiquidAss in hraell. Do not enable other notification-placement
 modules for the first comparison, since two modules replacing the same return values can hide

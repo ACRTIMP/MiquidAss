@@ -41,6 +41,25 @@ class BaseHook(private val module: XposedModule) {
     inner class Installation(private val id: String) : AutoCloseable {
         internal val handles = mutableListOf<XposedInterface.HookHandle>()
 
+        /** Observe without replacing arguments/results, including host exceptions. */
+        fun observe(target: Executable, suffix: String, callback: (XposedInterface.Chain, String) -> Unit) {
+            fun report(chain: XposedInterface.Chain, phase: String) {
+                try { callback(chain, phase) }
+                catch (error: Exception) { failure("$id.$suffix.observe", error) }
+                catch (error: LinkageError) { failure("$id.$suffix.observe-link", error) }
+            }
+            val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->
+                report(chain, "before")
+                var completed = false
+                try {
+                    val result = chain.proceed()
+                    completed = true
+                    result
+                } finally { report(chain, if (completed) "after" else "throw") }
+            }
+            handles += handle
+        }
+
         fun arguments(target: Executable, suffix: String, callback: (XposedInterface.Chain) -> Array<Any?>?) {
             val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->
                 val args = try {

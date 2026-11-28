@@ -34,6 +34,9 @@ config.prop
 !*.example
 dump/
 diagnostics/
+# This package contains Kotlin observers, not captured diagnostic output.
+!hook/src/main/kotlin/com/forgetwolf/miquidass/hook/diagnostics/
+!hook/src/main/kotlin/com/forgetwolf/miquidass/hook/diagnostics/*.kt
 extracted/
 downloads/
 dependencies/

@@ -170,6 +170,32 @@ def main():
         (host("com.miui.utils.configs.MiuiConfigs"), "GXZW_SENSOR", "Z"),
         (row_info, "EMPTY", row_info),
     ]
+    # alpha07 optional observation transaction: verify diagnostic entry points too.
+    clock_panel = host("com.android.keyguard.panel.KeyguardPanelViewController")
+    clock = host("com.android.keyguard.clock.KeyguardClockContainer")
+    helper = host("com.android.keyguard.clock.animation.AnimationHelper")
+    tracker = host("com.android.keyguard.clock.animation.AnimationTracker")
+    clock_listener = host("com.android.keyguard.clock.KeyguardClockContainer$miuiClockInfoListener$1")
+    status_listener = host("com.android.keyguard.panel.KeyguardPanelViewController$statusBarStateControllerCallback$1")
+    required_methods += [
+        (vm, "getOnUpdateChildSampleStackInfo", "()Lcom/miui/coroutines/syncflow/SynchronousStateFlow;"),
+        (clock_panel, "access$updateNotificationState", "(" + clock_panel + "Z)V"),
+        (status_listener, "onStateChanged", "(I)V"),
+        (clock, "doAnimationToAod", "(ZZZ" + tracker + ")V"),
+        (helper, "doAnimationToNotification", "(ZZ)V"),
+        (helper, "doAnimationToAod", "(ZZZZ" + tracker + ")V"),
+        (clock_listener, "clockChange", "(Z)V"),
+        (calculator, "computeHeight", "(" + host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout") + "IF)F"),
+    ]
+    required_fields += [(clock_panel, name, "Z") for name in ("hasVisibleNotification", "hasNotification")]
+    required_fields += [(clock, name, "Z") for name in ("mHasNotification", "mToAod")]
+    required_fields += [(helper, name, "Z") for name in ("mHasNotification", "sToAod")]
+    required_fields += [
+        (clock_listener, "this$0", clock), (status_listener, "this$0", clock_panel),
+        (clock, "mAnimationHelper", helper),
+        (helper, "mClockAnima", host("com.android.keyguard.clock.animation.ClockBaseAnimation")),
+        (clock, "keyguardClockNotifInteractor", host("com.android.keyguard.interactor.KeyguardClockNotifInteractor")),
+    ]
     missing = [" ".join(item) for item in required_methods if item not in found["methods"]]
     missing += [" ".join(item) for item in required_fields if item not in found["fields"]]
     print(json.dumps({"structural_contract": "PASS" if not missing else "FAIL",
