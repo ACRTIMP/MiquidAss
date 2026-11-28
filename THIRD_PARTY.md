@@ -66,8 +66,11 @@ Official sources:
   Their hook engines, daemon implementations, UI code and branding are not vendored.
 * **HyperOS 3 / HyperOS 4 SystemUI and framework**: supplied binaries were inspected to identify
   host method/field contracts and dynamic layout behavior. APKs/JARs, full decompiled trees,
-  reference screenshot and diagnostics are ignored by Git and are not packaged. The legacy
-  template port is not implemented yet; future imported code/resources need per-file provenance.
+  reference screenshot and diagnostics are ignored by Git and are not packaged. Alpha03 reconnects
+  retained host layout/sizing implementations using new interface adapters; the old method
+  references and branch replacements are listed in `docs/hyper3-port.md`. No complete decompiled
+  vendor class is bundled. The legacy template port is not implemented; future imported
+  code/resources need per-file provenance.
 
 ### Reference-project license distinctions
 

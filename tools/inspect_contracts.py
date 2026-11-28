@@ -100,25 +100,35 @@ def main():
     def host(path):
         return "L" + path.replace(".", "/") + ";"
 
-    bounds = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel")
+    factory = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel$$ExternalSyntheticLambda0")
     strategy = host("com.miui.systemui.notification.view.strategy.KeyguardNotificationListStateStrategy")
+    stack = host("com.miui.systemui.notification.view.strategy.KeyguardNotificationStackStateStrategy")
     info = host("com.miui.systemui.notification.view.KeyguardNotifStackStatusInfo")
     vm = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel")
-    interactor = host("com.miui.systemui.notification.domain.interactor.MiuiKeyguardNotificationInteractor")
+    screen = host("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder$$ExternalSyntheticLambda9")
+    count = host("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder$bind$2$2$resolvedMaxNotifications$1")
+    keyguard = host("com.android.systemui.keyguard.domain.interactor.KeyguardInteractor")
     required_methods = [
-        (host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel$$ExternalSyntheticLambda0"), "invoke", "()Ljava/lang/Object;"),
+        (factory, "invoke", "()Ljava/lang/Object;"),
         (vm, "positionWithoutMinScrollRange", "(F)F"),
-        (bounds, "computeNotifTopWithoutMinScrollRange", "(FFF)F"),
-        (bounds, "<init>", "(Lkotlinx/coroutines/CoroutineScope;" + "Ldagger/Lazy;" * 4 +
-         "Lcom/android/systemui/statusbar/notification/stack/domain/interactor/SharedNotificationContainerInteractor;)V"),
         (strategy, "calculateTargetYPosition", "(" + info + ")F"),
         (strategy, "calculateTargetYPosition", "(" + info * 2 + ")F"),
-        (vm, "isShowingFullAodNotif", "()Z"),
-        (interactor, "isShowingKeyguardNotification", "()Lkotlinx/coroutines/flow/StateFlow;"),
+        (stack, "calculateTargetYPosition", "(" + info + ")F"),
+        (stack, "calculateTargetYPosition", "(" + info * 2 + ")F"),
+        (screen, "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;"),
+        (count, "invoke", "(" + "Ljava/lang/Object;" * 4 + ")Ljava/lang/Object;"),
+        (host("com.android.keyguard.interactor.KeyguardClockNotifInteractor"), "calculateClockSqueezeInternal", "()Lcom/miui/interfaces/keyguard/data/ClockResult;"),
+        (host("com.android.systemui.shade.NotificationPanelViewController"), "getKeyguardNotificationStaticPadding", "()I"),
+        (host("com.android.systemui.keyguard.ui.viewmodel.KeyguardRootViewModel"), "onNotificationContainerBoundsChanged", "(FZ)V"),
+        (host("com.android.keyguard.injector.KeyguardClockInjector"), "getClockBottom", "()I"),
+        (host("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder$$ExternalSyntheticLambda0"), "invoke", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"),
     ]
     required_fields = [
-        (info, "isNotifEmpty", "Z"), (info, "scrimTopPadding", "F"),
-        (vm, "context", "Landroid/content/Context;"),
+        (info, "isNotifEmpty", "Z"),
+        (factory, "f$0", "Ldagger/Lazy;"), (factory, "f$1", "Ldagger/Lazy;"),
+        (factory, "f$2", host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel")),
+        (screen, "$r8$classId", "I"),
+        (keyguard, "notificationContainerBounds$delegate", "Lkotlin/Lazy;"),
         (vm, "settingsRepository", host("com.miui.systemui.notification.data.repository.MiuiKeyguardNotificationSettingsRepository")),
     ]
     missing = [" ".join(item) for item in required_methods if item not in found["methods"]]

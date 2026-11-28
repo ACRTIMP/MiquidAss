@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Original integration reference: com.forgetwolf.medovik.libhook.base.BaseHook / HookBridge.
  */
 class BaseHook(private val module: XposedModule) {
+    data class Replacement(val value: Any?)
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
     fun log(message: String) = module.log(Log.INFO, "MiquidAss", message)
@@ -39,6 +40,23 @@ class BaseHook(private val module: XposedModule) {
 
     inner class Installation(private val id: String) : AutoCloseable {
         internal val handles = mutableListOf<XposedInterface.HookHandle>()
+
+        /** Null means proceed once; Replacement(null) intentionally skips with a null result. */
+        fun replace(target: Executable, suffix: String, callback: (XposedInterface.Chain) -> Replacement?) {
+            val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->
+                val replacement = try {
+                    callback(chain)
+                } catch (error: Exception) {
+                    failure("$id.$suffix", error)
+                    null
+                } catch (error: LinkageError) {
+                    failure("$id.$suffix.link", error)
+                    null
+                }
+                if (replacement == null) chain.proceed() else replacement.value
+            }
+            handles += handle
+        }
 
         fun after(target: Executable, suffix: String, callback: (XposedInterface.Chain, Any?) -> Any?) {
             val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->

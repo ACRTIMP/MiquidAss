@@ -1,4 +1,19 @@
-# alpha02 placement contract
+# alpha03 placement contract
+
+Alpha03 removes the alpha01/02 independent placement policy. It reconnects the retained HyperOS 3
+clock-bounds and sizing pipeline using nine H4 interception points. See the current
+[source provenance, exact adapters and limits](hyper3-port.md).
+
+The original H4 bounds Flow remains available as fallback. The legacy path takes the existing
+KeyguardInteractor bounds object unchanged, without an awake/AOD origin switch. It also restores
+the retained space calculator's output count and isolates new screen scrolling / clock extrusion.
+App UI and templates are unchanged. Missing contracts roll back installation.
+
+Alpha02 was observed updating awake bounds correctly, but clock jumps and media-space issues
+were reported. Intermittent AOD wallpaper disappearance was reported; causation is unconfirmed.
+Alpha03 needs fresh device checks for all of these. Structural compatibility is not verification.
+
+## Archived alpha02 investigation (not the current implementation)
 
 Inspected current build: `Xiaomi/dada/dada:17/CP2A.260605.016/OS4.0.4.0.XOCCNXM:user/release-keys`.
 
