@@ -8,17 +8,17 @@ The project's own distribution license has not yet been selected by the owner.
 
 | Project | License | Copyleft classification | Boundary |
 | --- | --- | --- | --- |
-| [Kotlin 2.1.20](https://github.com/JetBrains/kotlin/blob/v2.1.20/license/LICENSE.txt) | Apache-2.0 (main project; compiler bundles have additional notices) | Permissive; no whole-App copyleft requirement from this license | Runtime + build |
+| [Kotlin 2.4.10](https://github.com/JetBrains/kotlin/blob/v2.4.10/license/LICENSE.txt) | Apache-2.0 (main project; compiler bundles have additional notices) | Permissive; no whole-App copyleft requirement from this license | Runtime + build |
 | [AndroidX Compose / Material 3](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Button.kt) | Apache-2.0 | Permissive | App |
 | AndroidX Activity / Lifecycle | Apache-2.0 | Permissive | App |
 | [libxposed API 102](https://github.com/libxposed/api/blob/master/LICENSE) | Apache-2.0 | Permissive | Compile-only; supplied by framework |
 | [libxposed service 102](https://github.com/libxposed/service/blob/master/LICENSE) | Apache-2.0 | Permissive | App |
-| [Gradle 8.11.1](https://github.com/gradle/gradle/blob/v8.11.1/LICENSE) / Android Gradle Plugin | Apache-2.0 main license; bundled components retain their licenses | Permissive main license; inspect bundled notices separately | Build only; wrapper in repository |
+| [Gradle 9.7.1](https://github.com/gradle/gradle/blob/v9.7.1/LICENSE) / Android Gradle Plugin | Apache-2.0 main license; bundled components retain their licenses | Permissive main license; inspect bundled notices separately | Build only; wrapper in repository |
 | [JUnit 4.13.2](https://github.com/junit-team/junit4/blob/r4.13.2/LICENSE-junit.txt) | EPL-1.0 | Limited/weak copyleft for covered code; it is only a test dependency here and not an App runtime dependency | Tests only |
 
 Exact direct versions are in `gradle/libs.versions.toml`. Transitive dependencies are resolved
 by Gradle and must be included when producing release notices. The checked-in Gradle wrapper
-comes from Gradle v8.11.1; its JAR contains `META-INF/LICENSE` and the distribution checksum is pinned.
+comes from Gradle v9.7.1; its JAR contains `META-INF/LICENSE` and the distribution checksum is pinned.
 GitHub Actions also uses actions/checkout, actions/setup-java, actions/upload-artifact,
 and gradle/actions/setup-gradle as CI tooling. Android SDK is provided by the hosted runner.
 

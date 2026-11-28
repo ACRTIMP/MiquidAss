@@ -37,5 +37,6 @@ live configuration changes are not claimed until host-state restoration is imple
 
 Gradle Kotlin DSL / Wrapper replaces the earlier manual aapt2 build proposal because this app
 now has Compose and four modules. Versions are explicit in the catalog; the wrapper distribution
-is SHA256 pinned. JVM target is 17. No native code, root service, broad reflection scanner or
+is SHA256 pinned. Gradle uses JDK 25; JVM target is 17. Android modules use AGP's built-in Kotlin.
+Compile SDK 37 is required by official libxposed 102 AAR metadata. No native code, root service, broad reflection scanner or
 generic plugin framework is introduced.

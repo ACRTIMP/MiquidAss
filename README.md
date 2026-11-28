@@ -35,7 +35,7 @@ It uploads the APK and reports; no signing secrets or installation commands are 
 CI debug signing is for testing; keys can change between runners, so those APKs are not a
 stable signed upgrade channel. A persistent release key is needed before regular releases.
 
-Local prerequisites: JDK 17, Android SDK platform 35 and build-tools 35.0.0.
+Local prerequisites: JDK 25 for Gradle, JDK 17 for the core toolchain, Android SDK platform 37 and build-tools 37.0.0.
 Set `sdk.dir` in ignored `local.properties` or `ANDROID_HOME`, then run:
 
 ```powershell
@@ -43,7 +43,8 @@ Set `sdk.dir` in ignored `local.properties` or `ANDROID_HOME`, then run:
 ```
 
 Or `bash ./gradlew :core:test :app:lintDebug :app:assembleDebug` on Linux.
-The compile SDK is 35; inspected Android 17 internals are resolved reflectively at runtime.
+The compile SDK is 37, as required by the official API/service 102 artifacts;
+private SystemUI internals are still resolved reflectively at runtime.
 The official libxposed API is **compileOnly** and must not be bundled.
 
 ## Layout
