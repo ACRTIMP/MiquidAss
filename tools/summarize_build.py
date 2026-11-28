@@ -2,12 +2,14 @@
 import os
 from pathlib import Path
 
-path = Path("build.log")
+path = Path("build.log") if Path("build.log").exists() else Path("sdk.log")
 if not path.exists():
     print("No compiler log: failure occurred before the build step.")
     raise SystemExit(0)
 lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
 messages = [line for line in lines if line.startswith(("e: ", "error: ", "FAILURE:"))]
+if path.name == "sdk.log":
+    messages.extend(line for line in lines if any(word in line.lower() for word in ("error", "warning", "failed", "exception")))
 for index, line in enumerate(lines):
     if line.startswith("* What went wrong:"):
         for detail in lines[index + 1:index + 26]:

@@ -35,7 +35,7 @@ It uploads the APK and reports; no signing secrets or installation commands are 
 CI debug signing is for testing; keys can change between runners, so those APKs are not a
 stable signed upgrade channel. A persistent release key is needed before regular releases.
 
-Local prerequisites: JDK 25 for Gradle, JDK 17 for the core toolchain, Android SDK platform 37 and build-tools 37.0.0.
+Local prerequisites: JDK 25 for Gradle, JDK 17 for the core toolchain, Android SDK package `platforms;android-37.0` and build-tools 37.0.0.
 Set `sdk.dir` in ignored `local.properties` or `ANDROID_HOME`, then run:
 
 ```powershell

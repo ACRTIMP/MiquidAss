@@ -26,7 +26,8 @@ jobs:
           test -n "$ANDROID_HOME"
           test -n "$JAVA_HOME_21_X64"
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37' 'build-tools;37.0.0'
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0' 2>&1 | tee sdk.log
       - uses: gradle/actions/setup-gradle@v4
       - name: Check architecture boundaries
         run: python3 tools/check_architecture.py
@@ -59,4 +60,5 @@ jobs:
             app/build/reports/lint-results-debug.*
             dependency-reports/
             build.log
+            sdk.log
           if-no-files-found: ignore
