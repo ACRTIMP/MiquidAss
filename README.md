@@ -27,7 +27,8 @@ The placement interception and media/clock interaction require device verificati
 
 ## Build
 
-The GitHub Actions workflow is configured but has not yet completed a successful build.
+GitHub Actions verification passed for code commit `a53b354`:
+[tests, lint, debug APK assembly and module packaging checks](https://github.com/ACRTIMP/MiquidAss/actions/runs/46151695447).
 Device behavior remains unverified.
 
 GitHub Actions runs architecture checks, JVM tests, Android lint, and debug APK assembly.
