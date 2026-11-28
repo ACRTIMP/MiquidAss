@@ -1,0 +1,97 @@
+# Dependency and implementation provenance
+
+This records the current development tree, not a completed APK dependency audit. The first
+GitHub Actions build must pass packaging checks before any claim about the final APK contents.
+The project's own distribution license has not yet been selected by the owner.
+
+## Declared dependencies
+
+| Project | License | Copyleft classification | Boundary |
+| --- | --- | --- | --- |
+| [Kotlin 2.1.20](https://github.com/JetBrains/kotlin/blob/v2.1.20/license/LICENSE.txt) | Apache-2.0 (main project; compiler bundles have additional notices) | Permissive; no whole-App copyleft requirement from this license | Runtime + build |
+| [AndroidX Compose / Material 3](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/compose/material3/material3/src/commonMain/kotlin/androidx/compose/material3/Button.kt) | Apache-2.0 | Permissive | App |
+| AndroidX Activity / Lifecycle | Apache-2.0 | Permissive | App |
+| [libxposed API 102](https://github.com/libxposed/api/blob/master/LICENSE) | Apache-2.0 | Permissive | Compile-only; supplied by framework |
+| [libxposed service 102](https://github.com/libxposed/service/blob/master/LICENSE) | Apache-2.0 | Permissive | App |
+| [Gradle 8.11.1](https://github.com/gradle/gradle/blob/v8.11.1/LICENSE) / Android Gradle Plugin | Apache-2.0 main license; bundled components retain their licenses | Permissive main license; inspect bundled notices separately | Build only; wrapper in repository |
+| [JUnit 4.13.2](https://github.com/junit-team/junit4/blob/r4.13.2/LICENSE-junit.txt) | EPL-1.0 | Limited/weak copyleft for covered code; it is only a test dependency here and not an App runtime dependency | Tests only |
+
+Exact direct versions are in `gradle/libs.versions.toml`. Transitive dependencies are resolved
+by Gradle and must be included when producing release notices. The checked-in Gradle wrapper
+comes from Gradle v8.11.1; its JAR contains `META-INF/LICENSE` and the distribution checksum is pinned.
+GitHub Actions also uses actions/checkout, actions/setup-java, actions/upload-artifact,
+android-actions/setup-android and gradle/actions/setup-gradle as CI tooling.
+
+Their configured versions (checkout/setup-java/upload-artifact **v4**, setup-android **v3**,
+setup-gradle **v4**) use MIT for their principal code, with third-party components retaining
+their notices. They are CI tools, not packaged App libraries. In particular, setup-gradle's
+**v4** license was checked; do not infer it from a newer `main` branch or upgrade without review.
+
+License links: [checkout v4](https://github.com/actions/checkout/blob/v4/LICENSE),
+[setup-java v4](https://github.com/actions/setup-java/blob/v4/LICENSE),
+[upload-artifact v4](https://github.com/actions/upload-artifact/blob/v4/LICENSE),
+[setup-android](https://github.com/android-actions/setup-android/blob/main/LICENSE),
+[setup-gradle v4](https://github.com/gradle/actions/blob/v4/LICENSE).
+
+"Permissive" does not mean no conditions: preserve applicable license/copyright/NOTICE texts
+and identify modifications where required. "Copyleft" here describes the upstream license,
+not a claim that all code in the same repository automatically adopts it. Usage, modifications,
+combination and distribution boundaries matter. License compatibility is not proven by placing
+code in a different Gradle module.
+
+The direct-dependency table is not the complete transitive license inventory. CI exports the
+App runtime, hook compile and JVM test dependency graphs; review those selected artifacts and
+their notices before a release. No successful CI build or complete release license audit is
+claimed yet. Merely using a GPL-licensed build tool is distinct from incorporating GPL code.
+
+Official sources:
+
+* https://github.com/JetBrains/kotlin
+* https://android.googlesource.com/platform/frameworks/support/
+* https://github.com/libxposed/api
+* https://github.com/libxposed/service
+* https://github.com/gradle/gradle
+* https://github.com/junit-team/junit4
+
+## Code and architecture references
+
+* **Forget's Medovik** (`com.forgetwolf.medovik`): BaseHook/HookBridge and PrefsBridge were read.
+  MiquidAss independently implements a small API102 adapter with named hooks, diagnostics and
+  installation rollback, and a local/remote preference writer. It does not vendor the Medovik
+  runtime, EzHookTool, DexKit, generated hook registry or the complete BaseHook class.
+* **HyperNotificationFix**: read as a working API102 and class-loader integration example.
+  Its icon-processing code, resources, local hand-written API stubs and build script are not
+  copied into MiquidAss. The project uses the official API artifact instead.
+* **topjohnwu/Magisk and LSPosed/LSPosed**: architecture/build-boundary references only.
+  Their hook engines, daemon implementations, UI code and branding are not vendored.
+* **HyperOS 3 / HyperOS 4 SystemUI and framework**: supplied binaries were inspected to identify
+  host method/field contracts and dynamic layout behavior. APKs/JARs, full decompiled trees,
+  reference screenshot and diagnostics are ignored by Git and are not packaged. The legacy
+  template port is not implemented yet; future imported code/resources need per-file provenance.
+
+### Reference-project license distinctions
+
+| Reference | Observed license | Copyleft / restrictions | Current code incorporation |
+| --- | --- | --- | --- |
+| HyperCeiler upstream / local review tree | AGPL-3.0 | Strong copyleft, including relevant network-use terms | No vendored runtime/source files |
+| Forget's Medovik private tree | ForgetPL for designated owner-original portions; upstream/third-party licenses remain in force | Custom restrictive terms, not an open-source license; cannot apply it to others' code by changing the root label | Responsibilities referenced; full BaseHook/HookBridge not copied |
+| HyperNotificationFix | GPL-3.0-or-later in inspected source headers | Strong copyleft if covered code is incorporated/distributed as a derivative | No copied implementation or stubs |
+| topjohnwu/Magisk | GPL-3.0 | Strong copyleft for covered code | Architecture reference only |
+| LSPosed/LSPosed | GPL-3.0 | Strong copyleft for covered code | Architecture reference only; actual API dependency is separate Apache-2.0 libxposed |
+| [EzHookTool](https://github.com/lingqiqi5211/EzHookTool/blob/main/LICENSE) | MIT | Permissive; retain applicable copyright/license notice if incorporated | Inspected through Medovik references, but not declared, imported or vendored in MiquidAss |
+| HyperLight | No public source license identified | Proprietary reference; not an open-source dependency, not a permissive license | No copied implementation/assets |
+
+HyperOS binaries and decompiled Xiaomi code are not classified wholesale as Apache-2.0 just
+because parts of Android originate in AOSP. A future template/source import requires identifying
+the actual file's provenance and applicable license first.
+
+## HyperLight
+
+HyperLight is an implementation reference, **not an open-source dependency**. Public feature
+descriptions, DPSK's hook-point notes and locally available decompiled hook-registration sites
+were inspected. The corresponding target classes/methods are separately checked against the
+original HyperOS SystemUI. No HyperLight source fragment, obfuscated class, hook callback body,
+resource, native library, APK/DEX or branded asset has been copied into the project.
+
+This is independent implementation informed by inspection, not a claim of clean-room development.
+Platform API names and host method signatures are distinguished from HyperLight's own implementation.

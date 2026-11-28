@@ -1,0 +1,2 @@
+-keep class com.forgetwolf.miquidass.hook.ModuleEntry { *; }
+-keep class com.forgetwolf.miquidass.core.Configuration { *; }

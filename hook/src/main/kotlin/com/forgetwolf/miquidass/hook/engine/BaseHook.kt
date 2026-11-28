@@ -1,0 +1,67 @@
+package com.forgetwolf.miquidass.hook.engine
+
+import android.util.Log
+import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
+import java.lang.reflect.Executable
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Independently written adapter informed by Medovik's BaseHook responsibilities: named
+ * interceptors, diagnostics and transactional installation. No Medovik runtime dependency.
+ * Original integration reference: com.forgetwolf.medovik.libhook.base.BaseHook / HookBridge.
+ */
+class BaseHook(private val module: XposedModule) {
+    private val warned = ConcurrentHashMap.newKeySet<String>()
+
+    fun log(message: String) = module.log(Log.INFO, "MiquidAss", message)
+
+    fun failure(id: String, error: Throwable) {
+        if (warned.add(id)) module.log(Log.ERROR, "MiquidAss", "$id: preserving system behavior", error)
+    }
+
+    fun transaction(id: String, install: Installation.() -> Unit): AutoCloseable? {
+        val installation = Installation(id)
+        return try {
+            installation.install()
+            log("$id: installed ${installation.handles.size} interceptors (device verification pending)")
+            installation
+        } catch (error: Exception) {
+            installation.close()
+            failure("$id.install", error)
+            null
+        } catch (error: LinkageError) {
+            installation.close()
+            failure("$id.link", error)
+            null
+        }
+    }
+
+    inner class Installation(private val id: String) : AutoCloseable {
+        internal val handles = mutableListOf<XposedInterface.HookHandle>()
+
+        fun after(target: Executable, suffix: String, callback: (XposedInterface.Chain, Any?) -> Any?) {
+            val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->
+                // Never catch proceed() and call it again: the original may have side effects.
+                val original = chain.proceed()
+                try {
+                    callback(chain, original)
+                } catch (error: Exception) {
+                    failure("$id.$suffix", error)
+                    original
+                } catch (error: LinkageError) {
+                    failure("$id.$suffix.link", error)
+                    original
+                }
+            }
+            handles += handle
+        }
+
+        override fun close() {
+            handles.asReversed().forEach { handle ->
+                try { handle.unhook() } catch (error: Exception) { failure("$id.unhook", error) }
+            }
+            handles.clear()
+        }
+    }
+}

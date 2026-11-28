@@ -1,0 +1,27 @@
+package com.forgetwolf.miquidass.core
+
+/** Shared wire format. Never import Android, Compose or host classes here. */
+object Configuration {
+    const val GROUP = "miquidass_settings"
+    const val SCHEMA = "schema_version"
+    const val VERSION = 1
+    const val TOP_DOWN = "top_down_notifications"
+    const val LEGACY_NATIVE = "legacy_native_cards"
+}
+
+data class SettingsSnapshot(
+    val topDown: Boolean = false,
+    val legacyNative: Boolean = false,
+) {
+    companion object {
+        fun decode(values: Map<String, *>): SettingsSnapshot = decode(
+            values[Configuration.SCHEMA] as? Int ?: 0,
+            values[Configuration.TOP_DOWN] as? Boolean ?: false,
+            values[Configuration.LEGACY_NATIVE] as? Boolean ?: false,
+        )
+
+        fun decode(version: Int, topDown: Boolean, legacyNative: Boolean): SettingsSnapshot =
+            if (version == Configuration.VERSION) SettingsSnapshot(topDown, legacyNative)
+            else SettingsSnapshot()
+    }
+}

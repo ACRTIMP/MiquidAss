@@ -1,0 +1,72 @@
+package com.forgetwolf.miquidass.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.forgetwolf.miquidass.BuildConfig
+import com.forgetwolf.miquidass.config.SettingsState
+import com.forgetwolf.miquidass.legacy.LegacyCardSupport
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit) {
+    Scaffold(topBar = { TopAppBar(title = { Text("MiquidAss") }) }) { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Text("让通知回到熟悉的位置。", style = MaterialTheme.typography.headlineMedium)
+            Text("${BuildConfig.VERSION_NAME} · 实验版本", style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary)
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(state.connection, style = MaterialTheme.typography.titleMedium)
+                    Text(state.sync, style = MaterialTheme.typography.bodyMedium)
+                    Text(if (state.hasScope) "作用域包含系统界面；这不代表 hook 已生效。"
+                        else "请在 hraell 中启用模块，并勾选系统界面作用域。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("通知", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                SettingSwitch("锁屏通知从上向下排列", "实验性：当前支持 Android 17 列表模式。使用系统动态边界；堆叠、数量与 AOD 保持系统行为。",
+                    state.settings.topDown, true, onTopDownChanged)
+                SettingSwitch("原生通知使用澎湃 3 卡片样式", LegacyCardSupport.REASON,
+                    false, false) {}
+            }
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("测试前", style = MaterialTheme.typography.titleMedium)
+                    Text("保存开关后，请自行重启 SystemUI 再验收。应用不会自动安装、重启或修改系统通知样式。",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("恢复方式：关闭开关并重启 SystemUI；也可在框架中停用模块。",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text("经典与原生样式共享排列策略。卡片样式恢复只针对原生通知，后续独立提供。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SettingSwitch(title: String, description: String, checked: Boolean, enabled: Boolean,
+                          onCheckedChange: (Boolean) -> Unit) {
+    Card(Modifier.fillMaxWidth().toggleable(value = checked, enabled = enabled,
+        role = Role.Switch, onValueChange = onCheckedChange)) {
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(description, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        }
+    }
+}

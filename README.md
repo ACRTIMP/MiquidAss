@@ -1,0 +1,58 @@
+# MiquidAss
+
+> FOR TESTING ONLY — NOT FOR DAILY USE.
+> 仅供开发测试，不建议日常使用。
+
+本项目原创内容目前保留所有权利，尚未授予公共使用许可。
+第三方内容遵循各自许可证，详见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+Kotlin / Compose / Material 3 settings app and libxposed API 102 module.
+Application ID: `com.forgetwolf.miquidass`. Scope: `com.android.systemui` only.
+
+## Current development build
+
+This is **alpha01**, not a completed HyperOS 3 restoration.
+
+* Top-down placement: experimental Android 17 **LIST** adapter. Uses current clock/placeholder
+  bounds and scrim padding; no fixed display position or card-size override. CLASSIC and NATIVE
+  share the policy. STACK, NUMBER, shade and non-interactive/AOD paths preserve system behavior.
+* HyperOS 3 native card rendering: not available yet. Its switch is disabled and the module
+  does not modify cards, icons, themes, framework files or notification-style settings.
+* Preferences are latched by SystemUI on process startup. App-side framework connection/sync
+  is not proof that hooks installed or the resulting geometry is correct.
+
+The inspected target is Xiaomi dada, Android 17, OS4.0.4.0.XOCCNXM. Structural method probes
+reject missing contracts. Other builds with matching contracts are **not** thereby verified.
+The placement interception and media/clock interaction require device verification.
+
+## Build
+
+The GitHub Actions workflow is configured but has not yet completed a successful build.
+Device behavior remains unverified.
+
+GitHub Actions runs architecture checks, JVM tests, Android lint, and debug APK assembly.
+It uploads the APK and reports; no signing secrets or installation commands are required.
+CI debug signing is for testing; keys can change between runners, so those APKs are not a
+stable signed upgrade channel. A persistent release key is needed before regular releases.
+
+Local prerequisites: JDK 17, Android SDK platform 35 and build-tools 35.0.0.
+Set `sdk.dir` in ignored `local.properties` or `ANDROID_HOME`, then run:
+
+```powershell
+.\build.ps1
+```
+
+Or `bash ./gradlew :core:test :app:lintDebug :app:assembleDebug` on Linux.
+The compile SDK is 35; inspected Android 17 internals are resolved reflectively at runtime.
+The official libxposed API is **compileOnly** and must not be bundled.
+
+## Layout
+
+* `app`: user interface, local settings and framework-service configuration writer.
+* `core`: configuration contract and pure placement policy; no Android or hook imports.
+* `hook`: module entry, narrow hook engine, inspected host adapter and diagnostics.
+* `legacy`: future old-template implementation; independent of hook installation/UI.
+* `docs`: contracts, compatibility evidence and device verification checklist.
+
+See [architecture](docs/architecture.md), [compatibility](docs/compatibility.md),
+and [device verification](docs/device-verification.md).

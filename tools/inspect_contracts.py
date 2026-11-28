@@ -1,0 +1,131 @@
+"""Inspect placement hook contracts in a SystemUI APK, directly from DEX (no jadx/root needed).
+
+Usage: python tools/inspect_contracts.py path/to/MiuiSystemUI.apk
+Only structural compatibility is checked; a pass is not device verification.
+"""
+import argparse
+import json
+import struct
+import zipfile
+
+
+class Dex:
+    def __init__(self, data):
+        if not data.startswith(b"dex\n"):
+            raise ValueError("Not a DEX file")
+        self.data = data
+        self.strings = []
+        count, offset = struct.unpack_from("<II", data, 0x38)
+        for index in range(count):
+            address = self.u32(offset + 4 * index)
+            _, address = self.uleb(address)
+            end = data.index(b"\0", address)
+            self.strings.append(data[address:end].decode("utf-8", errors="replace"))
+        count, offset = struct.unpack_from("<II", data, 0x40)
+        self.types = [self.strings[self.u32(offset + 4 * i)] for i in range(count)]
+        self.protos = []
+        count, offset = struct.unpack_from("<II", data, 0x48)
+        for i in range(count):
+            _, result, parameters = struct.unpack_from("<III", data, offset + 12 * i)
+            args = [] if not parameters else [self.types[self.u16(parameters + 4 + 2 * n)]
+                for n in range(self.u32(parameters))]
+            self.protos.append("(" + "".join(args) + ")" + self.types[result])
+        self.fields = []
+        count, offset = struct.unpack_from("<II", data, 0x50)
+        for i in range(count):
+            owner, type_id, name = struct.unpack_from("<HHI", data, offset + 8 * i)
+            self.fields.append((self.types[owner], self.strings[name], self.types[type_id]))
+        self.methods = []
+        count, offset = struct.unpack_from("<II", data, 0x58)
+        for i in range(count):
+            owner, proto, name = struct.unpack_from("<HHI", data, offset + 8 * i)
+            self.methods.append((self.types[owner], self.strings[name], self.protos[proto]))
+
+    def u16(self, offset):
+        return struct.unpack_from("<H", self.data, offset)[0]
+
+    def u32(self, offset):
+        return struct.unpack_from("<I", self.data, offset)[0]
+
+    def uleb(self, offset):
+        value = shift = 0
+        while True:
+            byte = self.data[offset]
+            offset += 1
+            value |= (byte & 0x7f) << shift
+            if not byte & 0x80:
+                return value, offset
+            shift += 7
+            if shift > 35:
+                raise ValueError("Malformed ULEB128")
+
+    def definitions(self):
+        """Use class_data, not references: a referenced method might not exist in this APK."""
+        result = {"methods": set(), "fields": set()}
+        count, start = struct.unpack_from("<II", self.data, 0x60)
+        for i in range(count):
+            address = self.u32(start + i * 32 + 24)
+            if not address:
+                continue
+            sizes = []
+            for _ in range(4):
+                size, address = self.uleb(address)
+                sizes.append(size)
+            for group, size in enumerate(sizes):
+                member_index = 0
+                for _ in range(size):
+                    delta, address = self.uleb(address)
+                    member_index += delta
+                    _, address = self.uleb(address)  # access flags
+                    if group >= 2:
+                        _, address = self.uleb(address)  # code offset
+                        result["methods"].add(self.methods[member_index])
+                    else:
+                        result["fields"].add(self.fields[member_index])
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk")
+    arguments = parser.parse_args()
+    found = {"methods": set(), "fields": set()}
+    with zipfile.ZipFile(arguments.apk) as archive:
+        for name in archive.namelist():
+            if name.startswith("classes") and name.endswith(".dex"):
+                definitions = Dex(archive.read(name)).definitions()
+                for kind in found:
+                    found[kind].update(definitions[kind])
+
+    def host(path):
+        return "L" + path.replace(".", "/") + ";"
+
+    bounds = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel")
+    strategy = host("com.miui.systemui.notification.view.strategy.KeyguardNotificationListStateStrategy")
+    info = host("com.miui.systemui.notification.view.KeyguardNotifStackStatusInfo")
+    vm = host("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel")
+    interactor = host("com.miui.systemui.notification.domain.interactor.MiuiKeyguardNotificationInteractor")
+    required_methods = [
+        (bounds, "computeNotifTopWithoutMinScrollRange", "(FFF)F"),
+        (bounds, "<init>", "(Lkotlinx/coroutines/CoroutineScope;" + "Ldagger/Lazy;" * 4 +
+         "Lcom/android/systemui/statusbar/notification/stack/domain/interactor/SharedNotificationContainerInteractor;)V"),
+        (strategy, "calculateTargetYPosition", "(" + info + ")F"),
+        (strategy, "calculateTargetYPosition", "(" + info * 2 + ")F"),
+        (vm, "isShowingFullAodNotif", "()Z"),
+        (interactor, "isShowingKeyguardNotification", "()Lkotlinx/coroutines/flow/StateFlow;"),
+    ]
+    required_fields = [
+        (info, "isNotifEmpty", "Z"), (info, "scrimTopPadding", "F"),
+        (vm, "context", "Landroid/content/Context;"),
+        (vm, "settingsRepository", host("com.miui.systemui.notification.data.repository.MiuiKeyguardNotificationSettingsRepository")),
+    ]
+    missing = [" ".join(item) for item in required_methods if item not in found["methods"]]
+    missing += [" ".join(item) for item in required_fields if item not in found["fields"]]
+    print(json.dumps({"structural_contract": "PASS" if not missing else "FAIL",
+                      "required_members": len(required_methods) + len(required_fields),
+                      "missing": missing, "device_verified": False}, indent=2))
+    raise SystemExit(bool(missing))
+
+
+if __name__ == "__main__":
+    main()
