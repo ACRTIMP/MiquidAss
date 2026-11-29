@@ -196,6 +196,29 @@ def main():
         (helper, "mClockAnima", host("com.android.keyguard.clock.animation.ClockBaseAnimation")),
         (clock, "keyguardClockNotifInteractor", host("com.android.keyguard.interactor.KeyguardClockNotifInteractor")),
     ]
+    # alpha08 source-handoff recalculation and busy guards.
+    screen_binder = host("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder$$ExternalSyntheticLambda9")
+    sync_events = host("com.miui.coroutines.syncflow.SynchronousSharedFlowImpl")
+    scroll_layout = host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
+    scroll_injector = host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutInjector")
+    scroll_controller = host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl")
+    required_methods += [
+        (screen_binder, "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;"),
+        (sync_events, "tryEmit", "(Ljava/lang/Object;)Z"),
+        (sync_events, "getSubscriptionCount", "()Lkotlinx/coroutines/flow/StateFlow;"),
+        (scroll_layout, "getIsBeingDragged", "()Z"),
+        (scroll_layout, "getNsslInjector", "()" + scroll_injector),
+    ]
+    required_fields += [
+        (screen_binder, "$r8$classId", "I"),
+        (vm, "switchDefault", sync_events),
+        (vm, "_isBeingDraggedOrAnimating", host("com.miui.coroutines.syncflow.SynchronousStateFlowImpl")),
+        (vm, "notifContainerRefactor", "Ldagger/Lazy;"),
+        (host("com.miui.systemui.notification.view.NotificationContainerRefactorImpl"), "nssl", "Ldagger/Lazy;"),
+        (scroll_injector, "nsslControllerInjector", scroll_controller),
+        (scroll_controller, "nsslScreenOnOffAnimation", "Ldagger/Lazy;"),
+        (host("com.miui.systemui.notification.view.animator.NotificationScreenOnOffAnimator"), "isTransYAnimating", "Z"),
+    ]
     missing = [" ".join(item) for item in required_methods if item not in found["methods"]]
     missing += [" ".join(item) for item in required_fields if item not in found["fields"]]
     print(json.dumps({"structural_contract": "PASS" if not missing else "FAIL",

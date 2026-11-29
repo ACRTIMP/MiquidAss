@@ -18,16 +18,16 @@ class ModuleEntry : XposedModule() {
         if (initialized || !param.isFirstPackage || param.packageName != "com.android.systemui") return
         initialized = true
         val engine = BaseHook(this)
-        android.util.Log.i("MiquidAssDiag", "alpha07 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
+        android.util.Log.i("MiquidAssDiag", "alpha08 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
         try {
             val preferences = getRemotePreferences(Configuration.GROUP)
             val snapshot = SettingsSnapshot.decode(preferences.all)
-            android.util.Log.i("MiquidAssDiag", "alpha07 configuration topDown=${snapshot.topDown}")
+            android.util.Log.i("MiquidAssDiag", "alpha08 configuration topDown=${snapshot.topDown}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
             if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
                 installed = Hyper3PlacementHook(engine).install(param.classLoader)
                 // Separate transaction: optional observation cannot roll back placement hooks.
-                android.util.Log.i("MiquidAssDiag", "alpha07 placementInstalled=${installed != null}; starting diagnostic installation")
+                android.util.Log.i("MiquidAssDiag", "alpha08 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }
                 catch (error: Exception) {
                     android.util.Log.w("MiquidAssDiag", "Diagnostic initialization failed: ${error.javaClass.simpleName}; placement unchanged")

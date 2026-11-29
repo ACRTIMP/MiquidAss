@@ -112,7 +112,7 @@ class ClockStateDiagnostics(private val engine: BaseHook) {
                 original
             }
         }
-        recorder.record("installed", "diagnostics=${installation != null} placement=$placementInstalled build=alpha07")
+        recorder.record("installed", "diagnostics=${installation != null} placement=$placementInstalled build=alpha08")
         return installation
     }
 }

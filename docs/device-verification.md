@@ -1,7 +1,8 @@
 # Manual device verification
 
-Alpha07 is diagnostic: follow the [same-process state capture procedure](clock-diagnostics.md).
-Expect seventeen placement interceptors plus eight independent diagnostic interceptors, and
+Alpha08 retains the [same-process state capture procedure](clock-diagnostics.md) for the
+[source-handoff correction](scroll-handoff.md).
+Expect nineteen placement interceptors plus eight independent diagnostic interceptors, and
 `MiquidAssDiag` installation status in logcat. Framework verbose logging is not required.
 
 Installation and SystemUI restart are user-controlled; build/CI scripts never perform them.
@@ -14,7 +15,7 @@ each other's behavior.
 2. Baseline: restart SystemUI with the switch off. Check that shade, awake keyguard, AOD and
    classic/native style retain the previous behavior.
 3. Choose LIST in system settings. Enable top-down placement, confirm sync, restart SystemUI.
-   Collect `MiquidAss` framework logs: seventeen interceptors should install. Confirm the
+   Collect `MiquidAss` framework logs: nineteen placement interceptors should install. Confirm the
    "hyper3: clock bounds and translated capacity connected" line. Repeat AOD -> wake at least
    three times without changing notifications: source wiring must stay active and clock scaling
    must remain continuous. Compare wallpaper visibility against the switch-off baseline.

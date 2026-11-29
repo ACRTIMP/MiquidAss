@@ -11,7 +11,7 @@ Application ID: `com.forgetwolf.miquidass`. Scope: `com.android.systemui` only.
 
 ## Current development build
 
-This is **alpha07**, a diagnostic build, not a completed HyperOS 3 restoration.
+This is **alpha08**, not a completed HyperOS 3 restoration.
 
 * Top-down placement: experimental Android 17 **LIST** adapter reconnecting retained HyperOS 3
   clock/placeholder bounds and notification sizing. CLASSIC and NATIVE share the adapter.
@@ -26,6 +26,9 @@ This is **alpha07**, a diagnostic build, not a completed HyperOS 3 restoration.
   see [state-source adapter and limits](docs/notification-state-source.md).
   Alpha07 adds bounded, read-only notification/clock lifecycle diagnostics;
   see [capture scope and device steps](docs/clock-diagnostics.md). Alpha06 behavior is retained.
+  Alpha08 requests the host's existing list recalculation after the legacy bounds source takes
+  over, preventing the previous origin's scroll from remaining applied;
+  see [handoff fix and device-verification limits](docs/scroll-handoff.md).
 * HyperOS 3 native card rendering: not available yet. Its switch is disabled and the module
   does not modify cards, icons, themes, framework files or notification-style settings.
 * Preferences are latched by SystemUI on process startup. App-side framework connection/sync
@@ -39,7 +42,7 @@ The placement interception and media/clock interaction require device verificati
 
 GitHub Actions verification passed for code commit `a53b354`:
 [tests, lint, debug APK assembly and module packaging checks](https://github.com/ACRTIMP/MiquidAss/actions/runs/46151695447).
-That result covers alpha01. Alpha07 retains alpha06 behavior and adds diagnostic observation;
+That result covers alpha01. Alpha08 adds the source-handoff correction and retains diagnostics;
 its workflow result must be checked separately.
 Device behavior remains unverified.
 

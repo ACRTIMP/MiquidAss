@@ -1,4 +1,11 @@
-# alpha07 placement contract
+# alpha08 placement contract
+
+Alpha08 adds a deferred, scoped native default-list recalculation on legacy source activation.
+Nineteen placement interceptors and eight diagnostic observers are installed separately.
+See [evidence, native event path and verification limits](scroll-handoff.md). No hardcoded
+position compensation, direct scroll reset or wallpaper synchronization is added.
+
+## Alpha07 baseline
 
 Alpha07 preserves the seventeen alpha06 placement interceptors and adds eight read-only
 observers in a separate diagnostic transaction. See [capture contract](clock-diagnostics.md).

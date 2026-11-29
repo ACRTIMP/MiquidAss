@@ -8,12 +8,17 @@ import com.forgetwolf.miquidass.hook.placement.port.Hyper3BoundsBinding
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3CapacityAdapter
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3Visibility
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3StateSource
+import com.forgetwolf.miquidass.hook.placement.port.Hyper3ScrollRebind
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.View
 
 /** HyperOS 3 retained implementation + HyperOS 4 call-site adapters. See docs/hyper3-port.md. */
 class Hyper3PlacementHook(private val engine: BaseHook) {
     private val access = HostAccess()
     @Volatile private var binding: Hyper3BoundsBinding? = null
+    @Volatile private var scrollRebind: Hyper3ScrollRebind? = null
 
     fun install(loader: ClassLoader): AutoCloseable? {
         val factory = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel\$\$ExternalSyntheticLambda0")
@@ -33,6 +38,17 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         listOf("f\$0", "f\$1", "f\$2").forEach { factory.getDeclaredField(it) }
         info.getDeclaredField("isNotifEmpty")
         val flows = HostFlows(loader)
+        val main = Handler(Looper.getMainLooper())
+        val sample = vm.getDeclaredMethod("getOnUpdateChildSampleStackInfo")
+        val screenBinder = loader.loadClass("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder\$\$ExternalSyntheticLambda9")
+        val screen = screenBinder.getDeclaredMethod("invoke", Any::class.java)
+        screenBinder.getDeclaredField("\$r8\$classId")
+        val events = loader.loadClass("com.miui.coroutines.syncflow.SynchronousSharedFlowImpl")
+        val emit = events.getDeclaredMethod("tryEmit", Any::class.java).apply { isAccessible = true }
+        events.getDeclaredMethod("getSubscriptionCount")
+        vm.getDeclaredField("switchDefault")
+        vm.getDeclaredField("_isBeingDraggedOrAnimating")
+        val unit = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
         val stateMap = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel\$currentsStackState_delegate\$lambda\$38\$\$inlined\$map\$1")
         val collectorType = loader.loadClass("kotlinx.coroutines.flow.FlowCollector")
         val collectState = stateMap.getDeclaredMethod("collect", collectorType, loader.loadClass("kotlin.coroutines.Continuation"))
@@ -72,6 +88,15 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         fun oldRowsActive() = capacity.ready && activeBounds() != null
 
         return engine.transaction("placement.hyper3") {
+            after(sample, "rebind-layout-event") { _, original ->
+                scrollRebind?.hostEvent()
+                original
+            }
+            after(screen, "rebind-screen-event") { chain, original ->
+                if ((access.field(requireNotNull(chain.thisObject), "\$r8\$classId") as Number).toInt() == 2)
+                    scrollRebind?.hostEvent()
+                original
+            }
             arguments(collectState, "list-state-source") { chain ->
                 // classId=0 is the current-state producer. Other merged R8 branches
                 // publish heights/booleans and must remain untouched.
@@ -110,6 +135,8 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 visibility.numberArguments(requireNotNull(chain.thisObject), (chain.getArg(0) as Number).toFloat())
             }
             after(production, "bounds-source") { chain, original ->
+                scrollRebind?.selection(false)
+                scrollRebind = null
                 binding = null
                 val producer = requireNotNull(chain.thisObject)
                 val owner = access.field(producer, "f\$2")
@@ -121,15 +148,47 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 val mode = access.field(access.field(viewModel, "settingsRepository"), "defaultState")
                 // This restores H3's existing KeyguardInteractor -> shared-bounds connection.
                 // No sampling of interactive/AOD state and no new top/bottom arithmetic.
-                val next = Hyper3BoundsBinding(flows, access, { id, error ->
+                lateinit var next: Hyper3BoundsBinding
+                val rebind = Hyper3ScrollRebind(
+                    post = { task -> check(main.post { task() }) { "Main queue unavailable" } },
+                    active = { binding === next && next.activeBounds() != null &&
+                        access.value(showing) == true && (access.value(mode) as? Enum<*>)?.name == "LIST" },
+                    idle = {
+                        val refactor = access.lazy(access.field(viewModel, "notifContainerRefactor"))
+                        val stack = access.lazy(access.field(refactor, "nssl"))
+                        val controller = access.field(access.call(stack, "getNsslInjector"), "nsslControllerInjector")
+                        val animator = access.lazy(access.field(controller, "nsslScreenOnOffAnimation"))
+                        access.value(access.field(viewModel, "_isBeingDraggedOrAnimating")) == false &&
+                            access.call(stack, "getIsBeingDragged") == false &&
+                            access.field(animator, "isTransYAnimating") == false
+                    },
+                    recalculate = {
+                        val event = access.field(viewModel, "switchDefault")
+                        // replay=0: do not lose the request before a binder subscribes.
+                        val subscribers = access.value(access.call(event, "getSubscriptionCount")) as Number
+                        if (subscribers.toInt() <= 0) false else {
+                            val accepted = emit.invoke(event, unit) == true
+                            Log.i("MiquidAssDiag", "hyper3.rebind: native switchDefault requested; accepted=$accepted")
+                            engine.log("hyper3.rebind: native switchDefault requested; accepted=$accepted")
+                            accepted
+                        }
+                    },
+                    onFailure = { engine.failure("hyper3.scroll-rebind", it) },
+                )
+                next = Hyper3BoundsBinding(flows, access, { id, error ->
+                    rebind.selection(false)
                     visibility.disable()
                     engine.failure(id, error)
                 }, { enabled ->
                     if (!enabled) visibility.disable()
+                    rebind.selection(enabled)
                 })
                 val result = next.bind(requireNotNull(original), source, showing, mode,
                     access.field(owner, "scope"))
                 binding = next
+                scrollRebind = rebind
+                // Retry if initial selection queued before the binding was published.
+                rebind.hostEvent()
                 engine.log("hyper3: clock bounds and translated capacity connected; LIST only")
                 result
             }
