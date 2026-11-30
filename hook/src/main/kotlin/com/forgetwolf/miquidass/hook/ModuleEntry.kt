@@ -6,6 +6,8 @@ import com.forgetwolf.miquidass.core.SettingsSnapshot
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.placement.Hyper3PlacementHook
 import com.forgetwolf.miquidass.hook.diagnostics.ClockStateDiagnostics
+import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
+import com.forgetwolf.miquidass.hook.legacy.Hyper3NativeIconHook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
@@ -13,21 +15,25 @@ class ModuleEntry : XposedModule() {
     private var initialized = false
     private var installed: AutoCloseable? = null
     private var diagnostics: AutoCloseable? = null
+    private var geometryDiagnostics: AutoCloseable? = null
+    private var nativeIcons: AutoCloseable? = null
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (initialized || !param.isFirstPackage || param.packageName != "com.android.systemui") return
         initialized = true
         val engine = BaseHook(this)
-        android.util.Log.i("MiquidAssDiag", "alpha08 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
+        android.util.Log.i("MiquidAssDiag", "alpha10 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
         try {
             val preferences = getRemotePreferences(Configuration.GROUP)
             val snapshot = SettingsSnapshot.decode(preferences.all)
-            android.util.Log.i("MiquidAssDiag", "alpha08 configuration topDown=${snapshot.topDown}")
+            android.util.Log.i("MiquidAssDiag", "alpha10 configuration topDown=${snapshot.topDown} nativeIcons=${snapshot.legacyNative}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
             if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
-                installed = Hyper3PlacementHook(engine).install(param.classLoader)
+                try { installed = Hyper3PlacementHook(engine).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("placement.initialize", error) }
+                catch (error: LinkageError) { engine.failure("placement.link", error) }
                 // Separate transaction: optional observation cannot roll back placement hooks.
-                android.util.Log.i("MiquidAssDiag", "alpha08 placementInstalled=${installed != null}; starting diagnostic installation")
+                android.util.Log.i("MiquidAssDiag", "alpha10 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }
                 catch (error: Exception) {
                     android.util.Log.w("MiquidAssDiag", "Diagnostic initialization failed: ${error.javaClass.simpleName}; placement unchanged")
@@ -37,10 +43,25 @@ class ModuleEntry : XposedModule() {
                     android.util.Log.w("MiquidAssDiag", "Diagnostic linkage failed: ${error.javaClass.simpleName}; placement unchanged")
                     engine.failure("diagnostics.link", error)
                 }
+                // Independent observation; cannot roll back or modify placement.
+                try { geometryDiagnostics = GeometryTraceDiagnostics(engine).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("geometry-diagnostics.initialize", error) }
+                catch (error: LinkageError) { engine.failure("geometry-diagnostics.link", error) }
             } else if (snapshot.topDown) {
                 engine.log("placement: unsupported SDK; preserving system behavior")
             }
-            if (snapshot.legacyNative) engine.log("legacy templates: unavailable; preserving system cards")
+            if (snapshot.legacyNative && Build.VERSION.SDK_INT == 37) {
+                try {
+                    nativeIcons = Hyper3NativeIconHook(engine).install(param.classLoader)
+                    android.util.Log.i("MiquidAssDiag", "alpha10 nativeIconsInstalled=${nativeIcons != null}")
+                } catch (error: Exception) {
+                    engine.failure("native-icons.initialize", error)
+                } catch (error: LinkageError) {
+                    engine.failure("native-icons.link", error)
+                }
+            } else if (snapshot.legacyNative) {
+                engine.log("native icons: unsupported SDK; preserving system behavior")
+            }
         } catch (error: Exception) {
             android.util.Log.w("MiquidAssDiag", "Module initialization failed: ${error.javaClass.simpleName}")
             engine.failure("module.initialize", error)

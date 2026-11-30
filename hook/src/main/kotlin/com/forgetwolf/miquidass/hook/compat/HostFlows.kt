@@ -8,7 +8,7 @@ class HostFlows(private val loader: ClassLoader) {
     private val facade = loader.loadClass("kotlinx.coroutines.flow.FlowKt")
 
     fun combine(inputs: List<Any>, transform: (List<Any?>) -> Any?): Any {
-        require(inputs.size in 3..4)
+        require(inputs.size in 3..5)
         val function = loader.loadClass("kotlin.jvm.functions.Function${inputs.size + 1}")
         val callback = Proxy.newProxyInstance(loader, arrayOf(function)) { proxy, method, args ->
             when (method.name) {
@@ -21,6 +21,13 @@ class HostFlows(private val loader: ClassLoader) {
         }
         return requireNotNull(facade.getMethod("combine", *(List(inputs.size) { flow } + function).toTypedArray())
             .invoke(null, *(inputs + callback).toTypedArray()))
+    }
+
+    fun mutableState(initial: Any): Any = requireNotNull(loader.loadClass("kotlinx.coroutines.flow.StateFlowKt")
+        .getMethod("MutableStateFlow", Any::class.java).invoke(null, initial))
+
+    fun setState(state: Any, value: Any) {
+        state.javaClass.getMethod("setValue", Any::class.java).apply { isAccessible = true }.invoke(state, value)
     }
 
     fun stateIn(source: Any, scope: Any, initial: Any): Any {

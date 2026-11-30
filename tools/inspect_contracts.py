@@ -88,6 +88,7 @@ class Dex:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk")
+    parser.add_argument("--framework", help="Optional matching framework.jar for native-header framework contracts")
     arguments = parser.parse_args()
     found = {"methods": set(), "fields": set()}
     with zipfile.ZipFile(arguments.apk) as archive:
@@ -196,35 +197,115 @@ def main():
         (helper, "mClockAnima", host("com.android.keyguard.clock.animation.ClockBaseAnimation")),
         (clock, "keyguardClockNotifInteractor", host("com.android.keyguard.interactor.KeyguardClockNotifInteractor")),
     ]
-    # alpha08 source-handoff recalculation and busy guards.
-    screen_binder = host("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder$$ExternalSyntheticLambda9")
-    sync_events = host("com.miui.coroutines.syncflow.SynchronousSharedFlowImpl")
+    # Owner lookup. Alpha09 no longer depends on alpha08's screen-rebind/busy hooks.
     scroll_layout = host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
     scroll_injector = host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutInjector")
     scroll_controller = host("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl")
-    required_methods += [
-        (screen_binder, "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;"),
-        (sync_events, "tryEmit", "(Ljava/lang/Object;)Z"),
-        (sync_events, "getSubscriptionCount", "()Lkotlinx/coroutines/flow/StateFlow;"),
-        (scroll_layout, "getIsBeingDragged", "()Z"),
-        (scroll_layout, "getNsslInjector", "()" + scroll_injector),
-    ]
     required_fields += [
-        (screen_binder, "$r8$classId", "I"),
-        (vm, "switchDefault", sync_events),
-        (vm, "_isBeingDraggedOrAnimating", host("com.miui.coroutines.syncflow.SynchronousStateFlowImpl")),
         (vm, "notifContainerRefactor", "Ldagger/Lazy;"),
         (host("com.miui.systemui.notification.view.NotificationContainerRefactorImpl"), "nssl", "Ldagger/Lazy;"),
-        (scroll_injector, "nsslControllerInjector", scroll_controller),
-        (scroll_controller, "nsslScreenOnOffAnimation", "Ldagger/Lazy;"),
-        (host("com.miui.systemui.notification.view.animator.NotificationScreenOnOffAnimator"), "isTransYAnimating", "Z"),
     ]
+    # alpha09 native-header icon rules and group restoration contracts.
+    header = host("com.android.systemui.statusbar.notification.row.wrapper.NotificationHeaderViewWrapper")
+    image_util = host("com.android.systemui.statusbar.notification.utils.NotifImageUtil")
+    expanded = host("com.android.systemui.statusbar.notification.ExpandedNotification")
+    row_injector = host("com.android.systemui.statusbar.notification.row.ExpandableViewInjector")
+    required_methods += [
+        (header, "resolveHeaderViews", "()V"),
+        (host("com.miui.systemui.notification.NotificationSettingsHelper"), "showGoogleStyle", "()Z"),
+        (image_util, "shouldSubstituteSmallIcon", "(" + expanded + ")Z"),
+        (image_util, "applyAppIconAllowCustom", "(Landroid/content/Context;" + expanded + "Landroid/widget/ImageView;Z)V"),
+        (row_injector, "resetGroupBackgroundStackingInfo", "(" + row + ")V"),
+        (row_injector, "applyViewStackingInfo", "(" + view + row_info + "FFFF)V"),
+        (row_injector, "updateHeaderStackingInfo", "(F" + row_info + row + "F)V"),
+        (row_injector, "updateDimmingAndVisible", "(" + row_info + ")V"),
+        (scroll_layout, "onInterceptTouchEventScroll", "(Landroid/view/MotionEvent;)Z"),
+        (scroll_layout, "onScrollTouch", "(Landroid/view/MotionEvent;)Z"),
+    ]
+    binder = host("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder")
+    count_parent = host("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder$bind$2$2")
+    refactor = host("com.miui.systemui.notification.view.NotificationContainerRefactorImpl")
+    ambient = host("com.android.systemui.statusbar.notification.stack.AmbientState")
+    size_injector = host("com.android.systemui.statusbar.notification.stack.NotificationStackSizeCalculatorInjector")
+    required_methods += [(count_parent, "invokeSuspend", "(Ljava/lang/Object;)Ljava/lang/Object;")]
+    required_fields += [
+        (count_parent, "this$0", binder),
+        (binder, "notifContainerViewModel", vm),
+        (vm, "keyguardRepository", "Ldagger/Lazy;"),
+        (state_map, "this$0", vm),
+        (host("com.miui.systemui.keyguard.data.repository.MiuiKeyguardRepositoryImpl"), "keyguardInteractor", "Ldagger/Lazy;"),
+        (refactor, "notificationStackSizeCalculator", "Ldagger/Lazy;"),
+        (refactor, "nsslControllerInjector", "Ldagger/Lazy;"),
+        (calculator, "notificationStackSizeCalculatorInjector", size_injector),
+        (size_injector, "notifContainerViewModel", "Ldagger/Lazy;"),
+        (scroll_layout, "mAmbientState", ambient),
+        (scroll_layout, "mShouldUseSplitNotificationShade", "Z"),
+        (scroll_controller, "foldNotifManager", "Ldagger/Lazy;"),
+        (host("com.android.systemui.statusbar.notification.history.FoldNotifManagerImpl"), "isShowingFold", "Z"),
+        (strategy, "view", refactor),
+        (stack, "view", refactor),
+        (stacking, "notifContainerRefactor", "Ldagger/Lazy;"),
+        (stacking, "ambientState", "Ldagger/Lazy;"),
+        (ambient, "mStatusBarState", "I"),
+        (ambient, "mDozing", "Z"),
+        (ambient, "mFractionToShade", "F"),
+        (ambient, "mBypassController", host("com.android.systemui.statusbar.phone.KeyguardBypassController")),
+    ]
+    host_flow = host("kotlinx.coroutines.flow.Flow")
+    combine_result = host("kotlinx.coroutines.flow.FlowKt__ZipKt$combine$$inlined$combineUnsafe$FlowKt__ZipKt$1")
+    required_methods += [
+        (host("kotlinx.coroutines.flow.FlowKt"), "combine", "(" + host_flow * 3 + "Lkotlin/jvm/functions/Function4;)" + combine_result),
+        (host("kotlinx.coroutines.flow.FlowKt"), "combine", "(" + host_flow * 5 + "Lkotlin/jvm/functions/Function6;)" + combine_result),
+        (host("kotlinx.coroutines.flow.StateFlowKt"), "MutableStateFlow", "(Ljava/lang/Object;)Lkotlinx/coroutines/flow/StateFlowImpl;"),
+        (host("com.android.systemui.statusbar.phone.KeyguardBypassController"), "getBypassEnabled", "()Z"),
+    ]
+    # alpha10: optional read-only geometry observation, separate installation transaction.
+    clock_interactor = host("com.android.keyguard.interactor.KeyguardClockNotifInteractor")
+    clock_result = host("com.miui.interfaces.keyguard.data.ClockResult")
+    status_info = host("com.miui.systemui.notification.view.KeyguardNotifStackStatusInfo")
+    geometry_methods = [
+        (scroll_layout, "setOwnScrollY", "(ZZZI)V"),
+        (scroll_layout, "updateTopPadding", "(FZ)V"),
+        (refactor, "updateStackNotificationScrollY", "(FI)V"),
+        (refactor, "updateStackNotifTopWithAnimation", "(F)V"),
+        (clock_interactor, "setNotifY", "(F)" + clock_result),
+        (clock_interactor, "calculateClockSqueezeInternal", "()" + clock_result),
+        (clock, "notifStateChange", "(FZ" + host("com.miui.systemui.notification.data.repository.NotificationTopChangeType") + ")V"),
+        (calculator, "computeHeight", "(" + scroll_layout + "IF)F"),
+        (vm, "positionWithoutMinScrollRange", "(F)F"),
+    ]
+    for mode in ("List", "Stack", "Number"):
+        owner = host(f"com.miui.systemui.notification.view.strategy.KeyguardNotification{mode}StateStrategy")
+        geometry_methods += [(owner, "calculateTargetYPosition", "(" + status_info * count + ")F") for count in (1, 2)]
+    required_methods += [item for item in geometry_methods if item not in required_methods]
     missing = [" ".join(item) for item in required_methods if item not in found["methods"]]
     missing += [" ".join(item) for item in required_fields if item not in found["fields"]]
+    framework_missing = []
+    if arguments.framework:
+        framework = {"methods": set(), "fields": set()}
+        with zipfile.ZipFile(arguments.framework) as archive:
+            for name in archive.namelist():
+                if name.startswith("classes") and name.endswith(".dex"):
+                    definitions = Dex(archive.read(name)).definitions()
+                    for kind in framework:
+                        framework[kind].update(definitions[kind])
+        row_icon = host("com.android.internal.widget.NotificationRowIconView")
+        framework_missing += [" ".join(item) for item in (
+            (row_icon, "adjustViewForIconStyle", "()V"),
+            (row_icon, "restoreBackground", "()V"),
+            (row_icon, "restoreColors", "()V"),
+        ) if item not in framework["methods"]]
+        framework_missing += [" ".join(item) for item in (
+            (row_icon, "mAppIcon", "Landroid/graphics/drawable/Drawable;"),
+            (row_icon, "mOriginalPadding", "Landroid/graphics/Rect;"),
+        ) if item not in framework["fields"]]
     print(json.dumps({"structural_contract": "PASS" if not missing else "FAIL",
                       "required_members": len(required_methods) + len(required_fields),
-                      "missing": missing, "device_verified": False}, indent=2))
-    raise SystemExit(bool(missing))
+                      "missing": missing,
+                      "framework_contract": ("PASS" if not framework_missing else "FAIL") if arguments.framework else "NOT_CHECKED",
+                      "framework_missing": framework_missing,
+                      "device_verified": False}, indent=2))
+    raise SystemExit(bool(missing or framework_missing))
 
 
 if __name__ == "__main__":

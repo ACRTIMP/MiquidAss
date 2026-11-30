@@ -6,19 +6,16 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.engine.BaseHook.Replacement
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3BoundsBinding
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3CapacityAdapter
-import com.forgetwolf.miquidass.hook.placement.port.Hyper3Visibility
+import com.forgetwolf.miquidass.hook.placement.port.Hyper3CountSource
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3StateSource
-import com.forgetwolf.miquidass.hook.placement.port.Hyper3ScrollRebind
-import android.os.Handler
-import android.os.Looper
+import com.forgetwolf.miquidass.hook.placement.port.Hyper3GeometryAdapter
+import com.forgetwolf.miquidass.hook.placement.port.H3RowRestoration
 import android.util.Log
 import android.view.View
 
 /** HyperOS 3 retained implementation + HyperOS 4 call-site adapters. See docs/hyper3-port.md. */
 class Hyper3PlacementHook(private val engine: BaseHook) {
     private val access = HostAccess()
-    @Volatile private var binding: Hyper3BoundsBinding? = null
-    @Volatile private var scrollRebind: Hyper3ScrollRebind? = null
 
     fun install(loader: ClassLoader): AutoCloseable? {
         val factory = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel\$\$ExternalSyntheticLambda0")
@@ -33,32 +30,107 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         val change = strategy.getDeclaredMethod("calculateTargetYPosition", info, info)
         val stackInitial = stackStrategy.getDeclaredMethod("calculateTargetYPosition", info)
         val stackChange = stackStrategy.getDeclaredMethod("calculateTargetYPosition", info, info)
-        val count = resolvedCount.getDeclaredMethod("invoke", Any::class.java, Any::class.java,
+        resolvedCount.getDeclaredMethod("invoke", Any::class.java, Any::class.java,
             Any::class.java, Any::class.java)
         listOf("f\$0", "f\$1", "f\$2").forEach { factory.getDeclaredField(it) }
         info.getDeclaredField("isNotifEmpty")
         val flows = HostFlows(loader)
-        val main = Handler(Looper.getMainLooper())
-        val sample = vm.getDeclaredMethod("getOnUpdateChildSampleStackInfo")
-        val screenBinder = loader.loadClass("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder\$\$ExternalSyntheticLambda9")
-        val screen = screenBinder.getDeclaredMethod("invoke", Any::class.java)
-        screenBinder.getDeclaredField("\$r8\$classId")
-        val events = loader.loadClass("com.miui.coroutines.syncflow.SynchronousSharedFlowImpl")
-        val emit = events.getDeclaredMethod("tryEmit", Any::class.java).apply { isAccessible = true }
-        events.getDeclaredMethod("getSubscriptionCount")
-        vm.getDeclaredField("switchDefault")
-        vm.getDeclaredField("_isBeingDraggedOrAnimating")
-        val unit = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
         val stateMap = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel\$currentsStackState_delegate\$lambda\$38\$\$inlined\$map\$1")
         val collectorType = loader.loadClass("kotlinx.coroutines.flow.FlowCollector")
         val collectState = stateMap.getDeclaredMethod("collect", collectorType, loader.loadClass("kotlin.coroutines.Continuation"))
         stateMap.getDeclaredField("\$r8\$classId")
         val stateType = loader.loadClass("com.miui.systemui.notification.data.KeyguardNotificationState")
-        val stateSource = Hyper3StateSource(collectorType, stateType.getField("LIST").get(null),
-            stateType.getField("NUMBER").get(null), { activeBounds() != null },
-            { engine.log("hyper3.state: NUMBER -> LIST before native publication") },
-            { engine.failure("hyper3.state-source", it) })
-        val capacity = Hyper3CapacityAdapter(loader, access, engine::log).also { it.preflight() }
+        class Session(val owner: Any) {
+            var failed = false
+            var ready = false
+            val refactor = access.lazy(access.field(owner, "notifContainerRefactor"))
+            val stack = access.lazy(access.field(refactor, "nssl"))
+            val mode = access.field(access.field(owner, "settingsRepository"), "defaultState")
+            val showing = access.call(owner, "isShowingKeyguardNotification")
+            val capacity = Hyper3CapacityAdapter(loader, access, engine::log).also { it.preflight() }
+            val reports = mutableSetOf<String>()
+            var reportLimitReached = false
+            @Synchronized fun report(value: String) {
+                if (reports.size >= 64) {
+                    if (!reportLimitReached) {
+                        reportLimitReached = true
+                        Log.i("MiquidAssPlacement", "owner=${System.identityHashCode(owner)} capture-limit=64")
+                    }
+                    return
+                }
+                if (!reports.add(value)) return
+                Log.i("MiquidAssPlacement", "owner=${System.identityHashCode(owner)} $value")
+            }
+            fun fail(error: Throwable) { if (failed) return; failed = true; ready = false; bounds.invalidate(); report("failed=${error.javaClass.simpleName}"); engine.failure("hyper3.owner", error) }
+            val bounds = Hyper3BoundsBinding(flows, access, { _, error -> fail(error) }, canSelect = ::configured)
+            fun configured(): Boolean {
+                if (failed || access.value(showing) != true || (access.value(mode) as? Enum<*>)?.name != "LIST") return false
+                val ambient = access.field(stack, "mAmbientState")
+                val injector = access.lazy(access.field(refactor, "nsslControllerInjector"))
+                val fold = access.lazy(access.field(injector, "foldNotifManager"))
+                return access.field(stack, "mShouldUseSplitNotificationShade") == false &&
+                    access.field(fold, "isShowingFold") == false &&
+                    access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") == false
+            }
+            val stateSource = Hyper3StateSource(collectorType, requireNotNull(stateType.getField("LIST").get(null)),
+                requireNotNull(stateType.getField("NUMBER").get(null)), ::configured,
+                { report("configured=LIST state=LIST normalized=NUMBER") }, ::fail)
+            init {
+                val repository = access.lazy(access.field(owner, "keyguardRepository"))
+                val keyguard = access.lazy(access.field(repository, "keyguardInteractor"))
+                val source = access.value(access.field(keyguard, "notificationContainerBounds\$delegate"))
+                bounds.prepare(source, showing, mode)
+            }
+        }
+        val owners = java.util.IdentityHashMap<Any, Session>()
+        val constructing = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Any, Boolean>())
+        fun session(owner: Any): Session = synchronized(owners) {
+            owners[owner] ?: run {
+                check(constructing.add(owner)) { "Owner initialization reentry; preserving host call" }
+                try { Session(owner).also { owners[owner] = it; owners[it.refactor] = it; owners[it.stack] = it } }
+                finally { constructing.remove(owner) }
+            }
+        }
+        fun refactorSession(refactor: Any): Session {
+            synchronized(owners) { owners[refactor] }?.let { return it }
+            val calculator = access.lazy(access.field(refactor, "notificationStackSizeCalculator"))
+            val injector = access.field(calculator, "notificationStackSizeCalculatorInjector")
+            return session(access.lazy(access.field(injector, "notifContainerViewModel")))
+        }
+        fun lookup(owner: Any): Session? = synchronized(owners) { owners[owner] }
+        val geometry = Hyper3GeometryAdapter { owner ->
+            val selected = if (vm.isInstance(owner)) session(owner) else lookup(owner)
+            selected?.let { current ->
+                try {
+                    if (!current.configured()) null else current.bounds.activeBounds()?.let { bounds ->
+                        val ambient = access.field(current.stack, "mAmbientState")
+                        val ordinary = access.field(ambient, "mStatusBarState") == 1 &&
+                            access.field(ambient, "mDozing") == false &&
+                            access.number(ambient, "mFractionToShade") == 0f &&
+                            access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") == false
+                        val top = access.number(bounds, "top")
+                        val bottom = access.number(bounds, "bottom")
+                        current.report("refactor=${System.identityHashCode(current.refactor)} nssl=${System.identityHashCode(current.stack)} configured=LIST active=true origin=$top target=$top bottom=$bottom ordinary=$ordinary")
+                        Hyper3GeometryAdapter.Geometry(top, bottom, ordinary)
+                    }
+                } catch (error: Exception) { current.fail(error); null }
+                catch (error: LinkageError) { current.fail(error); null }
+            }
+        }
+        val layoutType = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
+        val motion = loader.loadClass("android.view.MotionEvent")
+        val scrollTouches = listOf(layoutType.getDeclaredMethod("onInterceptTouchEventScroll", motion),
+            layoutType.getDeclaredMethod("onScrollTouch", motion))
+        val rows = H3RowRestoration(loader)
+        val countParent = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$bind\$2\$2")
+        val countParentInvoke = countParent.getDeclaredMethod("invokeSuspend", Any::class.java)
+        countParent.getDeclaredField("this\$0")
+        val hostFlow = loader.loadClass("kotlinx.coroutines.flow.Flow")
+        val function4 = loader.loadClass("kotlin.jvm.functions.Function4")
+        val combineCount = loader.loadClass("kotlinx.coroutines.flow.FlowKt")
+            .getMethod("combine", hostFlow, hostFlow, hostFlow, function4).apply { isAccessible = true }
+        val countOwners = ThreadLocal.withInitial { mutableListOf<Any?>() }
+
         val capacityFactory = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
         val calculateCapacity = capacityFactory.getDeclaredMethod("invoke", Any::class.java, Any::class.java)
         capacityFactory.getDeclaredField("f\$0")
@@ -76,153 +148,123 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             stacking.getDeclaredMethod("updateParentStackingInfo", viewBase, floatType, floatType),
             stacking.getDeclaredMethod("handleHeader", floatType, floatType, floatType, floatType))
         val predictedTop = stacking.getDeclaredMethod("calculateKeyguardNotifTop", floatType, floatType, floatType)
-        val normalAlpha = loader.loadClass("com.miui.systemui.notification.view.animator.NormalNotificationsVisibleAnimatorImpl")
-            .getDeclaredMethod("updateAlpha", floatType, boolType)
-        val numberAlpha = loader.loadClass("com.miui.systemui.notification.view.NotificationNumStateView")
-            .getDeclaredMethod("setNumStateAlpha", floatType)
-        normalAlpha.isAccessible = true
-        numberAlpha.isAccessible = true
-        val visibility = Hyper3Visibility(
-            { owner, alpha, animate -> normalAlpha.invoke(owner, alpha, animate); Unit },
-            { owner, alpha -> numberAlpha.invoke(owner, alpha); Unit })
-        fun oldRowsActive() = capacity.ready && activeBounds() != null
-
-        return engine.transaction("placement.hyper3") {
-            after(sample, "rebind-layout-event") { _, original ->
-                scrollRebind?.hostEvent()
-                original
+        val installed = engine.transaction("placement.hyper3") {
+            scrollTouches.forEach { method ->
+                replace(method, "legacy-${method.name}") { chain ->
+                    val owner = requireNotNull(chain.thisObject)
+                    if (geometry.stopTouch(owner)) Replacement(false) else null
+                }
             }
-            after(screen, "rebind-screen-event") { chain, original ->
-                if ((access.field(requireNotNull(chain.thisObject), "\$r8\$classId") as Number).toInt() == 2)
-                    scrollRebind?.hostEvent()
-                original
+            observe(countParentInvoke, "count-owner-context") { chain, phase ->
+                val stack = requireNotNull(countOwners.get())
+                if (phase == "before") {
+                    val current = try {
+                        val binder = access.field(requireNotNull(chain.thisObject), "this\$0")
+                        access.field(binder, "notifContainerViewModel")
+                    } catch (_: Exception) { null } catch (_: LinkageError) { null }
+                    stack.add(current)
+                } else if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
+            }
+            arguments(combineCount, "owned-count-source") { chain ->
+                val current = requireNotNull(countOwners.get()).lastOrNull()
+                val transform = chain.getArg(3)
+                if (current == null || !resolvedCount.isInstance(transform)) null else {
+                    val wrapper = Hyper3CountSource(function4,
+                        { lookup(current)?.let { it.ready && geometry.origin(it.owner) != null } == true },
+                        { error -> lookup(current)?.fail(error) ?: engine.failure("hyper3.count-owner", error) })
+                        .transform(transform)
+                    arrayOf(chain.getArg(0), chain.getArg(1), chain.getArg(2), wrapper)
+                }
             }
             arguments(collectState, "list-state-source") { chain ->
                 // classId=0 is the current-state producer. Other merged R8 branches
                 // publish heights/booleans and must remain untouched.
                 if ((access.field(requireNotNull(chain.thisObject), "\$r8\$classId") as Number).toInt() != 0) null
-                else arrayOf(stateSource.collector(chain.getArg(0)), chain.getArg(1))
+                else {
+                    val owner = access.field(requireNotNull(chain.thisObject), "this\$0")
+                    arrayOf(session(owner).stateSource.collector(chain.getArg(0)), chain.getArg(1))
+                }
             }
             replace(calculateCapacity, "capacity") { chain ->
-                if (activeBounds() == null) null else {
-                    val countValue = try {
-                        val value = capacity.calculate(access.field(requireNotNull(chain.thisObject), "f\$0"), chain.getArg(1) as Boolean)
-                        visibility.enable()
-                        value
-                    } catch (error: Exception) { capacity.invalidate(); visibility.disable(); throw error }
-                    catch (error: LinkageError) { capacity.invalidate(); visibility.disable(); throw error }
-                    Replacement(countValue)
-                }
+                val binder = access.field(requireNotNull(chain.thisObject), "f\$0")
+                val current = session(access.field(binder, "notifContainerViewModel"))
+                if (geometry.origin(current.owner) == null) null else try {
+                    val result = current.capacity.calculate(binder, chain.getArg(1) as Boolean)
+                    current.ready = true
+                    Replacement(result)
+                } catch (error: Exception) { current.fail(error); null }
+                catch (error: LinkageError) { current.fail(error); null }
             }
             replace(gap, "section-gap") { chain ->
-                if (!oldRowsActive()) null else {
-                    val algorithm = requireNotNull(chain.thisObject)
-                    val ambient = access.field(access.field(algorithm, "mHostView"), "mAmbientState")
-                    Replacement(capacity.sectionGap(algorithm, chain.getArg(0) as View,
+                val algorithm = requireNotNull(chain.thisObject)
+                val current = lookup(access.field(algorithm, "mHostView"))
+                if (current == null || !current.ready || geometry.origin(current.owner) == null) null else try {
+                    val ambient = access.field(current.stack, "mAmbientState")
+                    Replacement(current.capacity.sectionGap(algorithm, chain.getArg(0) as View,
                         chain.getArg(1) as? View, access.number(ambient, "mFractionToShade")))
+                } catch (error: Exception) { current.fail(error); null }
+            }
+            rowCalculations.forEachIndexed { index, method ->
+                replace(method, "linear-${method.name}") { chain ->
+                    val calculator = requireNotNull(chain.thisObject)
+                    val current = refactorSession(access.lazy(access.field(calculator, "notifContainerRefactor")))
+                    if (!current.ready || geometry.origin(current.owner) == null) null else try {
+                        if (index < 3) rows.restore(chain.getArg(0), calculator)
+                        Replacement(empty)
+                    } catch (error: Exception) { current.fail(error); null }
                 }
             }
-            rowCalculations.forEach { method ->
-                replace(method, "linear-${method.name}") { _ -> if (oldRowsActive()) Replacement(empty) else null }
-            }
             replace(predictedTop, "linear-top") { chain ->
-                if (oldRowsActive()) Replacement(chain.getArg(0)) else null
-            }
-            arguments(normalAlpha, "ordinary-visible") { chain ->
-                visibility.normalArguments(requireNotNull(chain.thisObject), (chain.getArg(0) as Number).toFloat(), chain.getArg(1) as Boolean)
-            }
-            arguments(numberAlpha, "no-number-overlay") { chain ->
-                visibility.numberArguments(requireNotNull(chain.thisObject), (chain.getArg(0) as Number).toFloat())
+                val current = refactorSession(access.lazy(access.field(requireNotNull(chain.thisObject), "notifContainerRefactor")))
+                if (current.ready && geometry.origin(current.owner) != null) Replacement(chain.getArg(0)) else null
             }
             after(production, "bounds-source") { chain, original ->
-                scrollRebind?.selection(false)
-                scrollRebind = null
-                binding = null
                 val producer = requireNotNull(chain.thisObject)
                 val owner = access.field(producer, "f\$2")
                 val miui = access.lazy(access.field(producer, "f\$0"))
                 val keyguard = access.lazy(access.field(producer, "f\$1"))
                 val viewModel = access.lazy(access.field(miui, "notifContainerViewModel"))
+                val current = session(viewModel)
                 val source = access.value(access.field(keyguard, "notificationContainerBounds\$delegate"))
-                val showing = access.call(miui, "isShowingKeyguardNotification")
-                val mode = access.field(access.field(viewModel, "settingsRepository"), "defaultState")
-                // This restores H3's existing KeyguardInteractor -> shared-bounds connection.
-                // No sampling of interactive/AOD state and no new top/bottom arithmetic.
-                lateinit var next: Hyper3BoundsBinding
-                val rebind = Hyper3ScrollRebind(
-                    post = { task -> check(main.post { task() }) { "Main queue unavailable" } },
-                    active = { binding === next && next.activeBounds() != null &&
-                        access.value(showing) == true && (access.value(mode) as? Enum<*>)?.name == "LIST" },
-                    idle = {
-                        val refactor = access.lazy(access.field(viewModel, "notifContainerRefactor"))
-                        val stack = access.lazy(access.field(refactor, "nssl"))
-                        val controller = access.field(access.call(stack, "getNsslInjector"), "nsslControllerInjector")
-                        val animator = access.lazy(access.field(controller, "nsslScreenOnOffAnimation"))
-                        access.value(access.field(viewModel, "_isBeingDraggedOrAnimating")) == false &&
-                            access.call(stack, "getIsBeingDragged") == false &&
-                            access.field(animator, "isTransYAnimating") == false
-                    },
-                    recalculate = {
-                        val event = access.field(viewModel, "switchDefault")
-                        // replay=0: do not lose the request before a binder subscribes.
-                        val subscribers = access.value(access.call(event, "getSubscriptionCount")) as Number
-                        if (subscribers.toInt() <= 0) false else {
-                            val accepted = emit.invoke(event, unit) == true
-                            Log.i("MiquidAssDiag", "hyper3.rebind: native switchDefault requested; accepted=$accepted")
-                            engine.log("hyper3.rebind: native switchDefault requested; accepted=$accepted")
-                            accepted
-                        }
-                    },
-                    onFailure = { engine.failure("hyper3.scroll-rebind", it) },
-                )
-                next = Hyper3BoundsBinding(flows, access, { id, error ->
-                    rebind.selection(false)
-                    visibility.disable()
-                    engine.failure(id, error)
-                }, { enabled ->
-                    if (!enabled) visibility.disable()
-                    rebind.selection(enabled)
-                })
-                val result = next.bind(requireNotNull(original), source, showing, mode,
+                val result = current.bounds.bind(requireNotNull(original), source, current.showing, current.mode,
                     access.field(owner, "scope"))
-                binding = next
-                scrollRebind = rebind
-                // Retry if initial selection queued before the binding was published.
-                rebind.hostEvent()
                 engine.log("hyper3: clock bounds and translated capacity connected; LIST only")
                 result
             }
-            replace(position, "static-padding") { _ ->
+            replace(position, "static-padding") { chain ->
                 // H3 NotificationPanelViewController.getKeyguardNotificationStaticPadding():
                 // the current bounds' top; there is no subtraction of focus/media height here.
-                activeBounds()?.let { Replacement(access.number(it, "top")) }
+                geometry.origin(requireNotNull(chain.thisObject))?.let { Replacement(it) }
             }
-            replace(initial, "list-entry") { chain -> listTarget(chain.getArg(0)) }
-            replace(change, "list-change") { chain -> listTarget(chain.getArg(1)) }
+            replace(initial, "list-entry") { chain ->
+                val current = refactorSession(access.field(requireNotNull(chain.thisObject), "view"))
+                geometry.target(current.owner)?.let { Replacement(it) }
+            }
+            replace(change, "list-change") { chain ->
+                val current = refactorSession(access.field(requireNotNull(chain.thisObject), "view"))
+                geometry.target(current.owner)?.let { Replacement(it) }
+            }
             // H4 can internally choose STACK in full AOD even when configured LIST.
             // Keep that internal state, but use the same old origin. Configured STACK
             // never activates this binding, so its normal behavior is preserved.
-            replace(stackInitial, "aod-stack-entry") { chain -> listTarget(chain.getArg(0)) }
-            replace(stackChange, "aod-stack-change") { chain -> listTarget(chain.getArg(1)) }
-            replace(count, "legacy-count") { chain ->
-                // H3 sends getMaxNotifications(calculateMaxNotifications) directly to the view.
-                // H4 inserts a resolver that replaces it with its own count on keyguard.
-                if (activeBounds() == null) null else Replacement(chain.getArg(0))
+            replace(stackInitial, "aod-stack-entry") { chain ->
+                val current = refactorSession(access.field(requireNotNull(chain.thisObject), "view"))
+                geometry.target(current.owner)?.let { Replacement(it) }
+            }
+            replace(stackChange, "aod-stack-change") { chain ->
+                val current = refactorSession(access.field(requireNotNull(chain.thisObject), "view"))
+                geometry.target(current.owner)?.let { Replacement(it) }
             }
             // Clock calculation and the screen-on/off binder execute entirely in the host.
             // They initialize theme geometry/cache and perform animation cleanup, alpha,
             // scroll protection and lifecycle notifications. The position/strategy adapters
             // above supply their existing geometry inputs; do not replace their lifecycle.
         }
+        return installed?.let { handles -> AutoCloseable {
+            handles.close()
+            synchronized(owners) { owners.values.toSet().forEach { it.bounds.invalidate() }; owners.clear() }
+            countOwners.remove()
+        } }
     }
 
-    private fun activeBounds(): Any? = binding?.activeBounds()
-
-    private fun listTarget(state: Any): Replacement? {
-        if (access.field(state, "isNotifEmpty") as Boolean) return null
-        val bounds = activeBounds() ?: return null
-        // H4-only strategy entry points adapt to H3's shared static top, rather than running
-        // the bottom-anchor strategy and replacing its final result after its calculations.
-        return Replacement(access.number(bounds, "top"))
-    }
 }

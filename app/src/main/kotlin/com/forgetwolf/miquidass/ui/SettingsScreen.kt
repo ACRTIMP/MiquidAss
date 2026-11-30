@@ -16,7 +16,8 @@ import com.forgetwolf.miquidass.legacy.LegacyCardSupport
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit) {
+fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
+    onNativeChanged: (Boolean) -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text("MiquidAss") }) }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -34,10 +35,10 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit) {
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("通知", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                SettingSwitch("锁屏通知从上向下排列", "实验性：当前支持 Android 17 列表模式。使用系统动态边界；堆叠、数量与 AOD 保持系统行为。",
+                SettingSwitch("锁屏通知从上向下排列", "实验性：当前支持 Android 17 清单模式。使用当前时钟的布局边界；其他排列模式由系统处理。",
                     state.settings.topDown, true, onTopDownChanged)
-                SettingSwitch("原生通知使用澎湃 3 卡片样式", LegacyCardSupport.REASON,
-                    false, false) {}
+                SettingSwitch("原生通知使用澎湃 3 图标逻辑", LegacyCardSupport.REASON,
+                    state.settings.legacyNative, true, onNativeChanged)
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -48,7 +49,7 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit) {
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text("经典与原生样式共享排列策略。卡片样式恢复只针对原生通知，后续独立提供。",
+            Text("经典与原生样式共享排列策略。图标逻辑独立开关，仅针对原生通知；完整旧模板尚未恢复。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

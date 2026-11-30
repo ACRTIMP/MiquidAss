@@ -42,3 +42,10 @@ downloads/
 dependencies/
 **/__pycache__/
 *.pyc
+
+# Local analysis and agent handoff materials. Existing tracked docs remain tracked.
+/agent-*.md
+/docs/**
+/tools/audit_*.py
+/tools/extract_dex_class.py
+/tools/capture-device.ps1

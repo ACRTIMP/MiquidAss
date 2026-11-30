@@ -18,7 +18,11 @@ class BaseHook(private val module: XposedModule) {
     fun log(message: String) = module.log(Log.INFO, "MiquidAss", message)
 
     fun failure(id: String, error: Throwable) {
-        if (warned.add(id)) module.log(Log.ERROR, "MiquidAss", "$id: preserving system behavior", error)
+        if (warned.add(id)) {
+            // Keep a content-free failure marker available even without framework verbose logs.
+            Log.w("MiquidAss", "$id: preserving system behavior; error=${error.javaClass.simpleName}")
+            module.log(Log.ERROR, "MiquidAss", "$id: preserving system behavior", error)
+        }
     }
 
     fun transaction(id: String, install: Installation.() -> Unit): AutoCloseable? {

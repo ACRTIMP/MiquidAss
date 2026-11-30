@@ -33,10 +33,14 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
 
     fun start() = XposedServiceHelper.registerListener(this)
 
-    fun setTopDown(enabled: Boolean) {
+    fun setTopDown(enabled: Boolean) = update { it.copy(topDown = enabled) }
+
+    fun setLegacyNative(enabled: Boolean) = update { it.copy(legacyNative = enabled) }
+
+    private fun update(transform: (SettingsSnapshot) -> SettingsSnapshot) {
         scope.launch {
             mutex.withLock {
-                val next = mutable.value.settings.copy(topDown = enabled)
+                val next = transform(mutable.value.settings)
                 val saved = local.edit().putInt(Configuration.SCHEMA, Configuration.VERSION)
                     .putBoolean(Configuration.TOP_DOWN, next.topDown)
                     .putBoolean(Configuration.LEGACY_NATIVE, next.legacyNative).commit()

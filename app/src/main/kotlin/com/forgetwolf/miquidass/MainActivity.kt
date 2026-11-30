@@ -21,7 +21,8 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             MaterialTheme(colorScheme = colors) {
-                SettingsScreen(repository.state.collectAsStateWithLifecycle().value, repository::setTopDown)
+                SettingsScreen(repository.state.collectAsStateWithLifecycle().value,
+                    repository::setTopDown, repository::setLegacyNative)
             }
         }
     }

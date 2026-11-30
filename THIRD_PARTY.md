@@ -69,8 +69,16 @@ Official sources:
   reference screenshot and diagnostics are ignored by Git and are not packaged. Alpha03 reconnects
   retained host layout/sizing implementations using new interface adapters; the old method
   references and branch replacements are listed in `docs/hyper3-port.md`. No complete decompiled
-  vendor class is bundled. The legacy template port is not implemented; future imported
-  code/resources need per-file provenance.
+  vendor class is bundled. The complete legacy template port is not implemented; future imported
+  code/resources need per-file provenance. Alpha09 restores the inspected native header icon
+  substitution branch through retained host utility methods and the H3 framework header's
+  24dp/4dp geometry. It also restores group-view cleanup omitted by the stacking adapters.
+  The icon dimensions come from H3 framework-res notification_template_header and the
+  notification_icon_circle_size / notification_icon_circle_padding resources. Dynamic padding
+  follows the inspected H3 NotificationRowIconView app-icon/small-icon distinction. Group
+  cleanup uses retained host methods and neutral transforms. Full RemoteViews, conversation
+  templates and all provider selection rules have not been restored. These vendor-derived
+  rules are not claimed as newly licensed MIT/Apache code or as a full template restoration.
   Alpha04 additionally contains translated HyperOS 3 capacity/space/height rules in
   `core/.../legacy/Hyper3Capacity.kt` and their host adapter. The source methods and adaptations
   are recorded in `docs/hyper3-capacity.md`. These are now implementation ports, not merely
