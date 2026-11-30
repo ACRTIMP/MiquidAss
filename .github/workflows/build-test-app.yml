@@ -1,0 +1,52 @@
+name: Build test-app (diagnostic)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'test-app/**'
+      - '.github/workflows/build-test-app.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-test-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install compile SDK
+        run: |
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0' 2>&1 | tee sdk-test-app.log
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build diagnostic APK
+        run: |
+          set -o pipefail
+          chmod +x test-app/gradlew
+          cd test-app
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee ../build-test-app.log
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiquidAss-Diag
+          path: test-app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiquidAss-Diag-logs
+          path: |
+            build-test-app.log
+            sdk-test-app.log
+          if-no-files-found: ignore

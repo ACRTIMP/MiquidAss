@@ -21,6 +21,7 @@ tools/__pycache__/
 *.aar
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+!test-app/gradle/wrapper/gradle-wrapper.jar
 *.log
 *.hprof
 *.pem
@@ -49,3 +50,4 @@ dependencies/
 /tools/audit_*.py
 /tools/extract_dex_class.py
 /tools/capture-device.ps1
+/NotificationScroll.md
