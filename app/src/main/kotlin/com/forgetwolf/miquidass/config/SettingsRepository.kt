@@ -35,6 +35,8 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
 
     fun setTopDown(enabled: Boolean) = update { it.copy(topDown = enabled) }
 
+    fun setWallpaperFix(enabled: Boolean) = update { it.copy(wallpaperFix = enabled) }
+
     fun setLegacyNative(enabled: Boolean) = update { it.copy(legacyNative = enabled) }
 
     private fun update(transform: (SettingsSnapshot) -> SettingsSnapshot) {
@@ -43,6 +45,7 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
                 val next = transform(mutable.value.settings)
                 val saved = local.edit().putInt(Configuration.SCHEMA, Configuration.VERSION)
                     .putBoolean(Configuration.TOP_DOWN, next.topDown)
+                    .putBoolean(Configuration.WALLPAPER_FIX, next.wallpaperFix)
                     .putBoolean(Configuration.LEGACY_NATIVE, next.legacyNative).commit()
                 if (!saved) {
                     mutable.value = mutable.value.copy(sync = "本地保存失败，设置未更改")
@@ -84,6 +87,7 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
             val saved = current.getRemotePreferences(Configuration.GROUP).edit()
                 .putInt(Configuration.SCHEMA, Configuration.VERSION)
                 .putBoolean(Configuration.TOP_DOWN, settings.topDown)
+                .putBoolean(Configuration.WALLPAPER_FIX, settings.wallpaperFix)
                 .putBoolean(Configuration.LEGACY_NATIVE, settings.legacyNative).commit()
             check(saved) { "Remote preference commit failed" }
             mutable.value = mutable.value.copy(

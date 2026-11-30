@@ -1,6 +1,7 @@
 package com.forgetwolf.miquidass.hook
 
 import android.os.Build
+import com.forgetwolf.miquidass.hook.fix.WallpaperTargetFix
 import com.forgetwolf.miquidass.core.Configuration
 import com.forgetwolf.miquidass.core.SettingsSnapshot
 import com.forgetwolf.miquidass.hook.engine.BaseHook
@@ -18,24 +19,25 @@ class ModuleEntry : XposedModule() {
     private var diagnostics: AutoCloseable? = null
     private var geometryDiagnostics: AutoCloseable? = null
     private var wallpaperDiag: AutoCloseable? = null
+    private var wallpaperFix: AutoCloseable? = null
     private var nativeIcons: AutoCloseable? = null
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (initialized || !param.isFirstPackage || param.packageName != "com.android.systemui") return
         initialized = true
         val engine = BaseHook(this)
-        android.util.Log.i("MiquidAssDiag", "alpha12 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
+        android.util.Log.i("MiquidAssDiag", "alpha14 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
         try {
             val preferences = getRemotePreferences(Configuration.GROUP)
             val snapshot = SettingsSnapshot.decode(preferences.all)
-            android.util.Log.i("MiquidAssDiag", "alpha12 configuration topDown=${snapshot.topDown} nativeIcons=${snapshot.legacyNative}")
+            android.util.Log.i("MiquidAssDiag", "alpha14 configuration topDown=${snapshot.topDown} nativeIcons=${snapshot.legacyNative}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
             if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
                 try { installed = Hyper3PlacementHook(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("placement.initialize", error) }
                 catch (error: LinkageError) { engine.failure("placement.link", error) }
                 // Separate transaction: optional observation cannot roll back placement hooks.
-                android.util.Log.i("MiquidAssDiag", "alpha12 placementInstalled=${installed != null}; starting diagnostic installation")
+                android.util.Log.i("MiquidAssDiag", "alpha14 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }
                 catch (error: Exception) {
                     android.util.Log.w("MiquidAssDiag", "Diagnostic initialization failed: ${error.javaClass.simpleName}; placement unchanged")
@@ -53,10 +55,14 @@ class ModuleEntry : XposedModule() {
                 engine.log("placement: unsupported SDK; preserving system behavior")
             }
             if (Build.VERSION.SDK_INT == 37) {
+                try { wallpaperFix = WallpaperTargetFix(engine, snapshot.wallpaperFix).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("wallpaper-fix.initialize", error) }
+                catch (error: LinkageError) { engine.failure("wallpaper-fix.link", error) }
+
                 // Independent wallpaper/AOD observation. Never changes behavior.
                 try {
                     wallpaperDiag = WallpaperDiag(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha12 wallpaperDiagInstalled=${wallpaperDiag != null}")
+                    android.util.Log.i("MiquidAssDiag", "alpha14 wallpaperDiagInstalled=${wallpaperDiag != null}")
                 } catch (error: Exception) {
                     engine.failure("wallpaper-diagnostics.initialize", error)
                 } catch (error: LinkageError) {
@@ -66,7 +72,7 @@ class ModuleEntry : XposedModule() {
             if (snapshot.legacyNative && Build.VERSION.SDK_INT == 37) {
                 try {
                     nativeIcons = Hyper3NativeIconHook(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha12 nativeIconsInstalled=${nativeIcons != null}")
+                    android.util.Log.i("MiquidAssDiag", "alpha14 nativeIconsInstalled=${nativeIcons != null}")
                 } catch (error: Exception) {
                     engine.failure("native-icons.initialize", error)
                 } catch (error: LinkageError) {

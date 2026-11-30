@@ -17,7 +17,7 @@ import com.forgetwolf.miquidass.legacy.LegacyCardSupport
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
-    onNativeChanged: (Boolean) -> Unit) {
+    onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text("MiquidAss") }) }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -39,6 +39,12 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
                     state.settings.topDown, true, onTopDownChanged)
                 SettingSwitch("原生通知使用澎湃 3 图标逻辑", LegacyCardSupport.REASON,
                     state.settings.legacyNative, true, onNativeChanged)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("锁屏壁纸", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                SettingSwitch("修复重启 SystemUI 后首次 AOD 壁纸丢失",
+                    "实验性：条件就绪后补一次壁纸显示请求。默认关闭，切换后需重启 SystemUI；可能出现短暂闪烁。",
+                    state.settings.wallpaperFix, true, onWallpaperFixChanged)
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
