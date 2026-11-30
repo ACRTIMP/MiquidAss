@@ -10,8 +10,8 @@ android {
         applicationId = "com.forgetwolf.miquidass.diag"
         minSdk = 34
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-diag1"
+        versionCode = 2
+        versionName = "0.1.0-diag2"
     }
 
     compileOptions {
@@ -22,4 +22,5 @@ android {
 
 dependencies {
     compileOnly("io.github.libxposed:api:102.0.0")
+    implementation("io.github.libxposed:service:102.0.0")
 }

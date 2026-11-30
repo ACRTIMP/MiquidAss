@@ -7,6 +7,7 @@
 - 作用域：`com.android.systemui`
 - 日志 tag：`MiquidAssDiag`
 - 兼容：libxposed API 102（与主模块一致的 LSPosed 框架）
+- 依赖 `io.github.libxposed:service:102.0.0`：APK 必须带 `io.github.libxposed.service.XposedProvider`，否则 HraELL 会显示/记录模块，但不会真正加载。主模块也带这个 provider。
 
 ## 它 hook 什么
 
