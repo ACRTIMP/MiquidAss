@@ -24,18 +24,18 @@ class ModuleEntry : XposedModule() {
         if (initialized || !param.isFirstPackage || param.packageName != "com.android.systemui") return
         initialized = true
         val engine = BaseHook(this)
-        android.util.Log.i("MiquidAssDiag", "alpha10 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
+        android.util.Log.i("MiquidAssDiag", "alpha12 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
         try {
             val preferences = getRemotePreferences(Configuration.GROUP)
             val snapshot = SettingsSnapshot.decode(preferences.all)
-            android.util.Log.i("MiquidAssDiag", "alpha10 configuration topDown=${snapshot.topDown} nativeIcons=${snapshot.legacyNative}")
+            android.util.Log.i("MiquidAssDiag", "alpha12 configuration topDown=${snapshot.topDown} nativeIcons=${snapshot.legacyNative}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
             if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
                 try { installed = Hyper3PlacementHook(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("placement.initialize", error) }
                 catch (error: LinkageError) { engine.failure("placement.link", error) }
                 // Separate transaction: optional observation cannot roll back placement hooks.
-                android.util.Log.i("MiquidAssDiag", "alpha10 placementInstalled=${installed != null}; starting diagnostic installation")
+                android.util.Log.i("MiquidAssDiag", "alpha12 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }
                 catch (error: Exception) {
                     android.util.Log.w("MiquidAssDiag", "Diagnostic initialization failed: ${error.javaClass.simpleName}; placement unchanged")
@@ -56,7 +56,7 @@ class ModuleEntry : XposedModule() {
                 // Independent wallpaper/AOD observation. Never changes behavior.
                 try {
                     wallpaperDiag = WallpaperDiag(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha11 wallpaperDiagInstalled=${wallpaperDiag != null}")
+                    android.util.Log.i("MiquidAssDiag", "alpha12 wallpaperDiagInstalled=${wallpaperDiag != null}")
                 } catch (error: Exception) {
                     engine.failure("wallpaper-diagnostics.initialize", error)
                 } catch (error: LinkageError) {
@@ -66,7 +66,7 @@ class ModuleEntry : XposedModule() {
             if (snapshot.legacyNative && Build.VERSION.SDK_INT == 37) {
                 try {
                     nativeIcons = Hyper3NativeIconHook(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha10 nativeIconsInstalled=${nativeIcons != null}")
+                    android.util.Log.i("MiquidAssDiag", "alpha12 nativeIconsInstalled=${nativeIcons != null}")
                 } catch (error: Exception) {
                     engine.failure("native-icons.initialize", error)
                 } catch (error: LinkageError) {

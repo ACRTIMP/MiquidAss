@@ -54,8 +54,8 @@ test-app/
 1. 打开 GitHub Actions
 2. 选择 `Build test-app (diagnostic)`
 3. `Run workflow`
-4. 等 `MiquidAss-Diag` artifact
-5. 下载并解压，得到 `app-debug.apk`
+4. 等待构建完成
+5. 在 Artifacts 中直接获取 `app-debug.apk`，无需解压
 
 也可以本地编：
 
