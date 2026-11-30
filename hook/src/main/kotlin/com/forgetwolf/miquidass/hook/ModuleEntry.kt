@@ -7,6 +7,7 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.placement.Hyper3PlacementHook
 import com.forgetwolf.miquidass.hook.diagnostics.ClockStateDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
+import com.forgetwolf.miquidass.hook.diagnostics.WallpaperDiag
 import com.forgetwolf.miquidass.hook.legacy.Hyper3NativeIconHook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
@@ -16,6 +17,7 @@ class ModuleEntry : XposedModule() {
     private var installed: AutoCloseable? = null
     private var diagnostics: AutoCloseable? = null
     private var geometryDiagnostics: AutoCloseable? = null
+    private var wallpaperDiag: AutoCloseable? = null
     private var nativeIcons: AutoCloseable? = null
 
     override fun onPackageReady(param: PackageReadyParam) {
@@ -49,6 +51,17 @@ class ModuleEntry : XposedModule() {
                 catch (error: LinkageError) { engine.failure("geometry-diagnostics.link", error) }
             } else if (snapshot.topDown) {
                 engine.log("placement: unsupported SDK; preserving system behavior")
+            }
+            if (Build.VERSION.SDK_INT == 37) {
+                // Independent wallpaper/AOD observation. Never changes behavior.
+                try {
+                    wallpaperDiag = WallpaperDiag(engine).install(param.classLoader)
+                    android.util.Log.i("MiquidAssDiag", "alpha11 wallpaperDiagInstalled=${wallpaperDiag != null}")
+                } catch (error: Exception) {
+                    engine.failure("wallpaper-diagnostics.initialize", error)
+                } catch (error: LinkageError) {
+                    engine.failure("wallpaper-diagnostics.link", error)
+                }
             }
             if (snapshot.legacyNative && Build.VERSION.SDK_INT == 37) {
                 try {
