@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
             val colors = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             MaterialTheme(colorScheme = colors) {
                 SettingsScreen(repository.state.collectAsStateWithLifecycle().value,
-                    repository::setTopDown, repository::setLegacyNative, repository::setWallpaperFix)
+                    repository::setTopDown, repository::setLegacyNative, repository::setWallpaperFix, repository::setDisableKeyguardScroll)
             }
         }
     }

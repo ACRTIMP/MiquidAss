@@ -18,7 +18,7 @@ import com.forgetwolf.miquidass.legacy.LegacyCardSupport
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
-    onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit) {
+    onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit, onDisableScrollChanged: (Boolean) -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text("MiquidAss") }) }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -43,8 +43,11 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
                     NotificationCardStyle.CLASSIC -> "当前为经典通知样式，仅原生样式可用。已保存的开关选择会保留。"
                     NotificationCardStyle.UNKNOWN -> "暂时无法确认通知样式，请先在系统设置中选择原生通知，再返回此页面。已保存的选择会保留。"
                 }
-                SettingSwitch("原生通知使用澎湃 3 图标逻辑", nativeDescription,
+                SettingSwitch("恢复澎湃 3 原生通知", nativeDescription,
                     state.settings.legacyNative, state.notificationCardStyle == NotificationCardStyle.NATIVE, onNativeChanged)
+                SettingSwitch("关闭澎湃 4 锁屏通知滚动",
+                    "仅关闭普通锁屏通知列表的滚动；通知栏仍由系统处理。默认关闭，切换后需重启 SystemUI。",
+                    state.settings.disableKeyguardScroll, true, onDisableScrollChanged)
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("锁屏壁纸", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
@@ -61,7 +64,7 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text("经典与原生样式共享排列策略。图标逻辑独立开关，仅针对原生通知；完整旧模板尚未恢复。",
+            Text("经典与原生样式共享排列策略。原生通知恢复仅针对系统原生样式；特殊功能卡片由系统处理。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

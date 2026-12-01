@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- H3 framework resource values verified against the local 16.03.251211.r package.
+         These are resource constraints, not measured screenshot coordinates or row heights. -->
+    <dimen name="h3_notification_icon_size">24dp</dimen>
+    <dimen name="h3_notification_icon_padding">4dp</dimen>
+    <dimen name="h3_notification_icon_start">16dp</dimen>
+    <dimen name="h3_notification_content_start">52dp</dimen>
+    <dimen name="h3_notification_header_height">56dp</dimen>
+    <dimen name="h3_notification_line_height">24dp</dimen>
+    <dimen name="h3_notification_margin_oneline">16dp</dimen>
+    <dimen name="h3_notification_margin_twoline">20dp</dimen>
+    <dimen name="h3_notification_content_top">50dp</dimen>
+    <dimen name="h3_notification_button_size">24dp</dimen>
+    <dimen name="h3_notification_button_icon_padding">2dp</dimen>
+    <dimen name="h3_notification_button_number_padding">8dp</dimen>
+</resources>

@@ -21,6 +21,4 @@ class Hyper3GeometryAdapter(private val read: (Any) -> Geometry?) {
      */
     fun target(owner: Any): Float? = snapshot(owner)?.top
 
-    /** H3 disabled the ordinary keyguard list scroll channel, not all panel gestures. */
-    fun stopTouch(owner: Any): Boolean = snapshot(owner)?.ordinaryKeyguard == true
 }

@@ -118,9 +118,6 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             }
         }
         val layoutType = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
-        val motion = loader.loadClass("android.view.MotionEvent")
-        val scrollTouches = listOf(layoutType.getDeclaredMethod("onInterceptTouchEventScroll", motion),
-            layoutType.getDeclaredMethod("onScrollTouch", motion))
         val rows = H3RowRestoration(loader)
         val countParent = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$bind\$2\$2")
         val countParentInvoke = countParent.getDeclaredMethod("invokeSuspend", Any::class.java)
@@ -149,12 +146,6 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             stacking.getDeclaredMethod("handleHeader", floatType, floatType, floatType, floatType))
         val predictedTop = stacking.getDeclaredMethod("calculateKeyguardNotifTop", floatType, floatType, floatType)
         val installed = engine.transaction("placement.hyper3") {
-            scrollTouches.forEach { method ->
-                replace(method, "legacy-${method.name}") { chain ->
-                    val owner = requireNotNull(chain.thisObject)
-                    if (geometry.stopTouch(owner)) Replacement(false) else null
-                }
-            }
             observe(countParentInvoke, "count-owner-context") { chain, phase ->
                 val stack = requireNotNull(countOwners.get())
                 if (phase == "before") {

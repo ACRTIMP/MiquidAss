@@ -102,6 +102,17 @@ HyperOS binaries and decompiled Xiaomi code are not classified wholesale as Apac
 because parts of Android originate in AOSP. A future template/source import requires identifying
 the actual file's provenance and applicable license first.
 
+## H3 notification constraints and button state adaptation
+
+The module-owned `legacy/src/main/res/values/h3_notification_dimens.xml` records numeric
+constraints checked against the local HyperOS 3 framework resource table. The `cards`
+adapters map those constraints and inspected single/two-line and button-number rules onto
+existing HyperOS 4 views; they do not package a vendor layout, drawable, APK, JAR or DEX.
+Arrows are resolved from resources already present in the host framework. The small H3 Builder progress/text/second-line decision subset is translated in core; its inputs are observed from the host Builder when available, with an explicitly identified bound-content fallback. No complete Builder or notification pipeline is imported. Conversation
+avatar/message structure, H4 content binding and functional-control cards remain host-owned.
+This identifies the implementation source; it does not assign an open-source license to
+Xiaomi's binaries or claim a complete import of the old templates.
+
 ## HyperLight
 
 HyperLight is an implementation reference, **not an open-source dependency**. Public feature

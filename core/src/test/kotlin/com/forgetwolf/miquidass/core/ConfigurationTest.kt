@@ -5,6 +5,15 @@ import org.junit.Test
 
 class ConfigurationTest {
     private val enabled = SettingsSnapshot(topDown = true)
+    @Test fun scrollOptOutIsAdditiveAndDoesNotResetExistingFeatures() {
+        val existing = mapOf(Configuration.SCHEMA to 1, Configuration.TOP_DOWN to true,
+            Configuration.LEGACY_NATIVE to true, Configuration.WALLPAPER_FIX to true)
+        assertEquals(SettingsSnapshot(true, true, true, false), SettingsSnapshot.decode(existing))
+        assertEquals(SettingsSnapshot(true, true, true, true), SettingsSnapshot.decode(existing +
+            (Configuration.DISABLE_KEYGUARD_SCROLL to true)))
+        assertFalse(SettingsSnapshot.decode(existing + (Configuration.DISABLE_KEYGUARD_SCROLL to "true")).disableKeyguardScroll)
+        assertEquals(SettingsSnapshot(), SettingsSnapshot.decode(999, true, true, true, true))
+    }
     @Test fun additiveWallpaperSettingPreservesExistingPreferences() {
         assertEquals(SettingsSnapshot(true, true, false), SettingsSnapshot.decode(mapOf(
             Configuration.SCHEMA to 1, Configuration.TOP_DOWN to true, Configuration.LEGACY_NATIVE to true,

@@ -9,8 +9,10 @@ import com.forgetwolf.miquidass.hook.placement.Hyper3PlacementHook
 import com.forgetwolf.miquidass.hook.diagnostics.ClockStateDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationIdentityDiag
+import com.forgetwolf.miquidass.hook.diagnostics.NotificationTemplateDiag
 import com.forgetwolf.miquidass.hook.diagnostics.WallpaperDiag
-import com.forgetwolf.miquidass.hook.legacy.Hyper3NativeIconHook
+import com.forgetwolf.miquidass.hook.cards.Hyper3NativeCardHook
+import com.forgetwolf.miquidass.hook.scroll.KeyguardScrollHook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
@@ -22,24 +24,26 @@ class ModuleEntry : XposedModule() {
     private var wallpaperDiag: AutoCloseable? = null
     private var wallpaperFix: AutoCloseable? = null
     private var notificationIdentity: AutoCloseable? = null
-    private var nativeIcons: AutoCloseable? = null
+    private var notificationTemplates: AutoCloseable? = null
+    private var disableScroll: AutoCloseable? = null
+    private var nativeCards: AutoCloseable? = null
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (initialized || !param.isFirstPackage || param.packageName != "com.android.systemui") return
         initialized = true
         val engine = BaseHook(this)
-        android.util.Log.i("MiquidAssDiag", "alpha15 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
+        android.util.Log.i("MiquidAssDiag", "alpha16 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
         try {
             val preferences = getRemotePreferences(Configuration.GROUP)
             val snapshot = SettingsSnapshot.decode(preferences.all)
-            android.util.Log.i("MiquidAssDiag", "alpha15 configuration topDown=${snapshot.topDown} nativeIcons=${snapshot.legacyNative}")
+            android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
             if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
                 try { installed = Hyper3PlacementHook(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("placement.initialize", error) }
                 catch (error: LinkageError) { engine.failure("placement.link", error) }
                 // Separate transaction: optional observation cannot roll back placement hooks.
-                android.util.Log.i("MiquidAssDiag", "alpha15 placementInstalled=${installed != null}; starting diagnostic installation")
+                android.util.Log.i("MiquidAssDiag", "alpha16 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }
                 catch (error: Exception) {
                     android.util.Log.w("MiquidAssDiag", "Diagnostic initialization failed: ${error.javaClass.simpleName}; placement unchanged")
@@ -64,30 +68,41 @@ class ModuleEntry : XposedModule() {
                 // Independent wallpaper/AOD observation. Never changes behavior.
                 try {
                     wallpaperDiag = WallpaperDiag(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha15 wallpaperDiagInstalled=${wallpaperDiag != null}")
+                    android.util.Log.i("MiquidAssDiag", "alpha16 wallpaperDiagInstalled=${wallpaperDiag != null}")
                 } catch (error: Exception) {
                     engine.failure("wallpaper-diagnostics.initialize", error)
                 } catch (error: LinkageError) {
                     engine.failure("wallpaper-diagnostics.link", error)
                 }
             }
+            if (snapshot.disableKeyguardScroll && Build.VERSION.SDK_INT == 37) {
+                try {
+                    disableScroll = KeyguardScrollHook(engine).install(param.classLoader)
+                    android.util.Log.i("MiquidAssDiag", "alpha16 keyguardScrollInstalled=${disableScroll != null}")
+                }
+                catch (error: Exception) { engine.failure("keyguard-scroll.initialize", error) }
+                catch (error: LinkageError) { engine.failure("keyguard-scroll.link", error) }
+            }
             if (snapshot.legacyNative && Build.VERSION.SDK_INT == 37) {
                 try {
-                    nativeIcons = Hyper3NativeIconHook(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha15 nativeIconsInstalled=${nativeIcons != null}")
+                    nativeCards = Hyper3NativeCardHook(engine).install(param.classLoader)
+                    android.util.Log.i("MiquidAssDiag", "alpha16 nativeCardsInstalled=${nativeCards != null}")
                 } catch (error: Exception) {
-                    engine.failure("native-icons.initialize", error)
+                    engine.failure("native-cards.initialize", error)
                 } catch (error: LinkageError) {
-                    engine.failure("native-icons.link", error)
+                    engine.failure("native-cards.link", error)
                 }
             } else if (snapshot.legacyNative) {
-                engine.log("native icons: unsupported SDK; preserving system behavior")
+                engine.log("native cards: unsupported SDK; preserving system behavior")
             }
             if (Build.VERSION.SDK_INT == 37) {
                 // Identity-only probe: package/key/channel/group summary, wrapper and chevron class.
+                try { notificationTemplates = NotificationTemplateDiag(engine).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("template-diagnostics.initialize", error) }
+                catch (error: LinkageError) { engine.failure("template-diagnostics.link", error) }
                 try {
                     notificationIdentity = NotificationIdentityDiag(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha15 cardIdentityInstalled=${notificationIdentity != null}")
+                    android.util.Log.i("MiquidAssDiag", "alpha16 cardIdentityInstalled=${notificationIdentity != null}")
                 } catch (error: Exception) {
                     engine.failure("card-identity.initialize", error)
                 } catch (error: LinkageError) {

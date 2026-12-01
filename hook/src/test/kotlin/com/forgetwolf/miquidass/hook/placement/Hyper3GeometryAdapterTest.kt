@@ -13,15 +13,15 @@ class Hyper3GeometryAdapterTest {
         val adapter = Hyper3GeometryAdapter { if (it === owner) selected else null }
         assertEquals(719f, adapter.origin(owner)!!, 0f)
         assertEquals(adapter.origin(owner), adapter.target(owner))
-        assertTrue(adapter.stopTouch(owner))
+        assertTrue(adapter.snapshot(owner)!!.ordinaryKeyguard)
         assertNull(adapter.origin(other))
-        assertFalse(adapter.stopTouch(other))
+        assertNull(adapter.snapshot(other))
         selected = null
         assertNull(adapter.target(owner))
-        assertFalse(adapter.stopTouch(owner))
+        assertTrue(adapter.snapshot(owner)?.ordinaryKeyguard != true)
     }
 
-    @Test fun boundsRefreshAndAodDoNotRequireSyntheticHeightOrTouchChanges() {
+    @Test fun boundsRefreshAndAodDoNotRequireSyntheticHeight() {
         val owner = Any()
         var selected = Geometry(719.5f, 2605f, true)
         val adapter = Hyper3GeometryAdapter { selected }
@@ -30,10 +30,10 @@ class Hyper3GeometryAdapterTest {
         selected = Geometry(840f, 2500f, false)
         assertEquals(840f, adapter.target(owner)!!, 0f)
         assertEquals(2500f, adapter.snapshot(owner)!!.bottom, 0f)
-        assertFalse(adapter.stopTouch(owner))
+        assertTrue(adapter.snapshot(owner)?.ordinaryKeyguard != true)
     }
 
-    @Test fun invalidOrUninitializedGeometryFallsBackWithoutBlockingTouch() {
+    @Test fun invalidOrUninitializedGeometryFallsBack() {
         val owner = Any()
         var selected = Geometry(0f, 2605f, true)
         val adapter = Hyper3GeometryAdapter { selected }
@@ -42,7 +42,7 @@ class Hyper3GeometryAdapterTest {
             selected = invalid
             assertNull(adapter.snapshot(owner))
             assertNull(adapter.target(owner))
-            assertFalse(adapter.stopTouch(owner))
+            assertTrue(adapter.snapshot(owner)?.ordinaryKeyguard != true)
         }
     }
 }
