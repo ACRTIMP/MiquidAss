@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.forgetwolf.miquidass.BuildConfig
 import com.forgetwolf.miquidass.config.SettingsState
+import com.forgetwolf.miquidass.config.NotificationCardStyle
 import com.forgetwolf.miquidass.legacy.LegacyCardSupport
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -37,8 +38,13 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
                 Text("通知", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 SettingSwitch("锁屏通知从上向下排列", "实验性：当前支持 Android 17 清单模式。使用当前时钟的布局边界；其他排列模式由系统处理。",
                     state.settings.topDown, true, onTopDownChanged)
-                SettingSwitch("原生通知使用澎湃 3 图标逻辑", LegacyCardSupport.REASON,
-                    state.settings.legacyNative, true, onNativeChanged)
+                val nativeDescription = when (state.notificationCardStyle) {
+                    NotificationCardStyle.NATIVE -> LegacyCardSupport.REASON
+                    NotificationCardStyle.CLASSIC -> "当前为经典通知样式，仅原生样式可用。已保存的开关选择会保留。"
+                    NotificationCardStyle.UNKNOWN -> "暂时无法确认通知样式，请先在系统设置中选择原生通知，再返回此页面。已保存的选择会保留。"
+                }
+                SettingSwitch("原生通知使用澎湃 3 图标逻辑", nativeDescription,
+                    state.settings.legacyNative, state.notificationCardStyle == NotificationCardStyle.NATIVE, onNativeChanged)
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("锁屏壁纸", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)

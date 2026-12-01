@@ -13,6 +13,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.forgetwolf.miquidass.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        (application as MiquidApplication).settings.startObservingNotificationStyle()
+    }
+
+    override fun onStop() {
+        (application as MiquidApplication).settings.stopObservingNotificationStyle()
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
