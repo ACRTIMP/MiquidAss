@@ -1,42 +1,48 @@
 # MiquidAss
 
-> FOR TESTING ONLY — NOT FOR DAILY USE.
-> 仅供开发测试，不建议日常使用。
+> 本模块使用 AI 辅助开发。
 
-本项目原创内容目前保留所有权利，尚未授予公共使用许可。
-第三方内容遵循各自许可证，详见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+> FOR TESTING ONLY.
+> 仅供开发测试。
 
-Kotlin / Compose / Material 3 settings app and libxposed API 102 module.
-Application ID: `com.forgetwolf.miquidass`. Scope: `com.android.systemui` only.
+---
 
-## Current development build
+## 这是什么
 
-This is **alpha08**, not a completed HyperOS 3 restoration.
+金凡在澎湃 OS 4 干爆了打开设置内「原生通知」开关后的通知，通知除了增加右侧展开按钮以外大部分使用澎湃 OS 4 样式，本模块通过hook系统UI实现接通澎湃 OS 3 原生通知逻辑及补全被删除部分，以恢复澎湃 OS 3 时期打开「原生通知」后的通知效果。
+> 后续可能会继续把系统里面诸如悬浮底栏等特性改回/删除，但长远来看依然咕咕咕
 
-* Top-down placement: experimental Android 17 **LIST** adapter reconnecting retained HyperOS 3
-  clock/placeholder bounds and notification sizing. CLASSIC and NATIVE share the adapter.
-  The same bounds source is used through keyguard/AOD; configured STACK/NUMBER and shade keep the host path.
-  See [port provenance and adapter boundaries](docs/hyper3-port.md). No fixed display position.
-  Alpha04 translates the old capacity/compact-height rules and isolates new per-row stacking;
-  see [capacity-port details](docs/hyper3-capacity.md). It retains finite capacity and privacy filtering.
-  Alpha05 restores the host clock calculation and screen-on/off lifecycle callbacks;
-  see [lifecycle correction](docs/clock-lifecycle.md).
-  Alpha06 normalizes internal NUMBER to LIST while the legacy LIST binding is active,
-  before the host publishes state to clock/scroll/visibility consumers;
-  see [state-source adapter and limits](docs/notification-state-source.md).
-  Alpha07 adds bounded, read-only notification/clock lifecycle diagnostics;
-  see [capture scope and device steps](docs/clock-diagnostics.md). Alpha06 behavior is retained.
-  Alpha08 requests the host's existing list recalculation after the legacy bounds source takes
-  over, preventing the previous origin's scroll from remaining applied;
-  see [handoff fix and device-verification limits](docs/scroll-handoff.md).
-* HyperOS 3 native card rendering: not available yet. Its switch is disabled and the module
-  does not modify cards, icons, themes, framework files or notification-style settings.
-* Preferences are latched by SystemUI on process startup. App-side framework connection/sync
-  is not proof that hooks installed or the resulting geometry is correct.
+---
 
-The inspected target is Xiaomi dada, Android 17, OS4.0.4.0.XOCCNXM. Structural method probes
-reject missing contracts. Other builds with matching contracts are **not** thereby verified.
-The placement interception and media/clock interaction require device verification.
+## 快速上手
+
+### 环境要求
+
+- **系统**：HyperOS 4 （Android 15+）
+- **框架**：LSPosed（API ≥ 102，目前做完后会继续向下做兼容。）
+
+### 安装步骤
+
+1. 下载并安装最新 Release APK。
+2. 在 LSPosed 管理器中启用模块，勾选作用域：**系统UI（`systemui`）** 。
+3. 打开模块，打开需要的开关。
+4. 在 LSPosed 管理器中手动勾选并重启系统UI，若未生效请使用软重启功能或直接重启设备。
+5. 检查锁定荧幕与下拉通知，确认模块是否正常运作。
+
+---
+
+## 核心功能
+我还在写。
+
+---
+
+## 许可证
+
+1. 本项目原创内容目前保留所有权利，尚未授予公共使用许可，后续版本会在完成度高时择机开源。
+2. 您目前可以联系仓库中任意一位贡献者获取非商用许可。
+3. 第三方内容遵循各自许可证，详见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+---
 
 ## Build
 
