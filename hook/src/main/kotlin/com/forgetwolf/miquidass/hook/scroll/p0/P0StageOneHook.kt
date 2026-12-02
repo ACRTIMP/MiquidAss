@@ -4,6 +4,7 @@ import android.view.View
 import android.view.ViewGroup
 import com.forgetwolf.miquidass.hook.compat.HostAccess
 import com.forgetwolf.miquidass.hook.diagnostics.P0Diagnostics
+import com.forgetwolf.miquidass.hook.diagnostics.P0Fingerprint
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.placement.Hyper3PlacementHook
 import java.lang.ref.WeakReference
@@ -14,6 +15,7 @@ internal class P0StageOneHook(
     private val engine: BaseHook,
     private val resolve: (Any) -> Hyper3PlacementHook.P0Scope?,
     private val disableScroll: Boolean,
+    private val topDown: Boolean,
 ) {
     private val access = HostAccess()
     private val diag = P0Diagnostics(1)
@@ -31,6 +33,7 @@ internal class P0StageOneHook(
         var budgetRound: Long? = null
         var last = emptyList<WeakReference<View>>()
         var active = false
+        var lastSsa: Long? = null
         val rowSignatures = java.util.WeakHashMap<View, String>()
     }
     private class Budget(val state: State?, val round: Long, val parent: Budget?, val eligible: Boolean)
@@ -44,6 +47,9 @@ internal class P0StageOneHook(
         var served = 0
         var rejectedNested = 0
         var firstA: Int? = null
+        var lastA: Int? = null
+        var firstServedHostLine: Int? = null
+        val servedHostLines = linkedMapOf<Int, Int>()
         var readNanos = 0L
         var cleanupFailed = false
         var finalRows: List<Any> = emptyList()
@@ -69,7 +75,7 @@ internal class P0StageOneHook(
     private fun eligible(s: State): Boolean = !disableScroll && s.gate.enabled &&
         resolve(s.stack)?.let { it.session === s.token && it.eligible } == true && hostS(s.stack)
 
-    private fun rows(stack: ViewGroup, shelf: Any): List<Any> = (0 until stack.childCount)
+    private fun rows(stack: ViewGroup, shelf: Any?): List<Any> = (0 until stack.childCount)
         .map { stack.getChildAt(it) }.filter { it.visibility != View.GONE && it !== shelf }
 
     private fun row(view: View): Row {
@@ -130,9 +136,9 @@ internal class P0StageOneHook(
         val first = s.gate.enabled
         s.gate.fail(reason)
         if (first) {
-            record(s, "p0.gate", "component=A result=error action=disable reason=$reason eligible=false", frame, true)
-            record(s, "p0.rollback", "phase=disable_new cause=$reason observed=false recoveryRound=unknown", frame, true)
-            record(s, "p0.rollback", "phase=restore_pending cause=$reason observed=false recoveryRound=unknown " +
+            record(s, "p0.gate", "component=A result=error action=disable reason=$reason eligible=false retry=restart_systemui", frame, true)
+            record(s, "p0.rollback", "component=A fullRestore=false phase=disable_new cause=$reason observed=false recoveryRound=unknown", frame, true)
+            record(s, "p0.rollback", "component=A fullRestore=false phase=restore_pending cause=$reason observed=false recoveryRound=unknown " +
                 "restoredIntrinsic=unknown restoredContent=unknown restoredAmbientContent=unknown restoredScrollRange=unknown", frame, true)
         }
     }
@@ -166,12 +172,13 @@ internal class P0StageOneHook(
                     if (s != null) {
                         if (!allowed) s.budgetRound = null
                         val ambient = access.field(stack, "mAmbientState")
-                        val shelf = access.field(ambient, "mShelf")
+                        val shelf = access.nullableField(ambient, "mShelf")
                         diag.record("p0.begin", link(s, round = b.round), "vCount=${access.field(stack, "mMaxDisplayedNotifications")} vHeight=unknown " +
                             "eligible=$allowed skipReason=${if (allowed) "none" else "inactive_or_reentry"} contextKind=updateContentHeight " +
                             "childCount=${stack.childCount} goneCount=${(0 until stack.childCount).count { stack.getChildAt(it).visibility == View.GONE }} " +
-                            "shelfPresent=true shelfShow=${value { access.field(shelf, "mShowNotificationShelf") }} " +
-                            "keyguard=${access.field(ambient, "mStatusBarState")} topDown=true hostS=${hostS(stack)} style=unknown disableScroll=$disableScroll " +
+                            "shelfPresent=${shelf != null} shelfShow=${value { shelf?.let { access.field(it, "mShowNotificationShelf") } }} " +
+                            "keyguard=${access.field(ambient, "mStatusBarState") == 1} statusBarState=${access.field(ambient, "mStatusBarState")} " +
+                            "topDown=$topDown hostS=${hostS(stack)} style=unknown styleSource=unobserved disableScroll=$disableScroll " +
                             "maxLayoutHeight=${access.field(stack, "mMaxLayoutHeight")} windowHeight=${stack.height}")
                     }
                 } else {
@@ -179,7 +186,7 @@ internal class P0StageOneHook(
                     try {
                         b?.state?.let { s ->
                             if (phase == "after" && b.eligible) s.budgetRound = b.round
-                            diag.record("p0.exit", link(s, round = b.round), "gateResult=${if (s.gate.enabled) "unknown" else "error"} " +
+                            diag.record("p0.exit", link(s, round = b.round), "gateEnabled=${s.gate.enabled} gateReason=${s.gate.reason ?: "none"} lastASsaCallId=${s.lastSsa ?: "unknown"} " +
                                 "completed=${phase == "after"} finalMax=${value { access.field(s.stack, "mMaxDisplayedNotifications") }} " +
                                 "finalIntrinsic=${value { access.field(s.stack, "mIntrinsicContentHeight") }} finalContent=${value { access.field(s.stack, "mContentHeight") }} " +
                                 "finalScrollRange=${value { access.call(s.stack, "getScrollRange") }} finalStackEnd=${value { access.field(access.field(s.stack, "mAmbientState"), "mStackEndHeight") }}")
@@ -192,7 +199,7 @@ internal class P0StageOneHook(
                 val b = budgets.get()
                 b?.state?.takeIf { it.stack === chain.getArg(0) }?.let { s ->
                     diag.record("p0.compute.v", link(s, round = b.round), "limit=${chain.getArg(1)} originalVHeight=$original " +
-                        "scrim=unknown seqItemCount=unknown isShowableCount=unknown saveSpace=${value { access.field(requireNotNull(chain.thisObject), "saveSpaceOnLockscreen") }} shelfHeight=${chain.getArg(2)}")
+                        "callSite=unverified baselineVerified=false scrim=unknown seqItemCount=unknown isShowableCount=unknown saveSpace=${value { access.field(requireNotNull(chain.thisObject), "saveSpaceOnLockscreen") }} shelfHeight=${chain.getArg(2)}")
                 }
                 original
             }
@@ -211,7 +218,7 @@ internal class P0StageOneHook(
                         parent?.let { it.serving = false; fail(it.state, "unknown_owner_reentry", it) }
                     } else {
                         val ambient = requireNotNull(chain.getArg(0))
-                        val expected = rows(stack, access.field(ambient, "mShelf"))
+                        val expected = rows(stack, access.nullableField(ambient, "mShelf"))
                         val delegate = access.field(access.field(ambient, "maxAllowedNotifications"), "\$\$delegate_0")
                         val allowed = parent == null && eligible(s)
                         val frame = Frame(s, algorithm, ambient, delegate, expected, snapshot(expected), ++nextSsa,
@@ -242,7 +249,8 @@ internal class P0StageOneHook(
                     frame.receiverMatched = true
                     val start = System.nanoTime()
                     try {
-                        if (!P0ReadPolicy.directSsaRead(Thread.currentThread().stackTrace)) {
+                        val caller = P0ReadPolicy.directSsaFrame(Thread.currentThread().stackTrace)
+                        if (caller == null) {
                             frame.rejectedNested++
                             original
                         } else {
@@ -256,6 +264,11 @@ internal class P0StageOneHook(
                                 original
                             } else {
                                 frame.firstA = frame.firstA ?: bound
+                                frame.lastA = bound
+                                if (frame.served == 0) frame.firstServedHostLine = caller.lineNumber.takeIf { it > 0 }
+                                if (frame.servedHostLines.size < 8 || frame.servedHostLines.containsKey(caller.lineNumber)) {
+                                    frame.servedHostLines[caller.lineNumber] = (frame.servedHostLines[caller.lineNumber] ?: 0) + 1
+                                }
                                 frame.served++
                                 bound
                             }
@@ -274,6 +287,7 @@ internal class P0StageOneHook(
     private fun finish(f: Frame, completed: Boolean) {
         f.serving = false // Diagnostics and property notifications never see an A read scope.
         val s = f.state
+        s.lastSsa = f.id
         if (!completed) fail(s, "ssa_throw", f)
         if (f.eligible && completed && s.gate.enabled && (f.served == 0 || f.skip != "none"))
             fail(s, if (f.skip != "none") f.skip else "no_direct_read_hit", f)
@@ -285,7 +299,7 @@ internal class P0StageOneHook(
             access.field(injector, "isLastNotif") == true || access.field(injector, "isLastFocusNotif") == true
         }
         if (f.eligible && f.served > 0) { s.last = marked.map(::WeakReference); s.active = true }
-        val changes = after.filter { (view, row) -> s.rowSignatures[view] != row.signature }
+        val changes = after.filter { (view, row) -> s.rowSignatures[view] != P0Fingerprint.structuralRow(row.signature) }
         changes.entries.take(8).forEach { (view, row) ->
             val keyId = value {
                 val entry = access.call(view, "getEntry")
@@ -293,13 +307,13 @@ internal class P0StageOneHook(
                 if (keyIds.size < 1024 || keyIds.containsKey(key)) keyIds.getOrPut(key) { keyIds.size + 1 } else "unknown"
             }
             record(s, "p0.row", "rowId=${System.identityHashCode(view)} keyId=$keyId index=${actual.indexOf(view)} phase=ssa_after ${row.signature}", f)
-            s.rowSignatures[view] = row.signature
+            s.rowSignatures[view] = P0Fingerprint.structuralRow(row.signature)
         }
         val interactor = try { access.lazy(access.field(access.field(f.algorithm, "mInjector"), "notifStackingInteractor")) }
             catch (_: Exception) { null } catch (_: LinkageError) { null }
         // Scalar read failures remain unknown; they do not affect the A gate.
         record(s, "p0.a", "scopeEntered=true eligible=${f.eligible} receiverMatched=${f.receiverMatched} servedCount=${f.served} " +
-            "skipReason=${if (!s.gate.enabled) s.gate.reason else f.skip} vCount=${f.v} aValue=${f.firstA ?: "unknown"} " +
+            "skipReason=${if (!s.gate.enabled) s.gate.reason else f.skip} vCount=${f.v} aValue=${f.lastA ?: "unknown"} " +
             "firstA=${f.firstA ?: "unknown"} finalCollectionSize=${actual.size} takeSize=${if (f.served > 0) actual.size else "unknown"} takeSizeSource=derived " +
             "beforeSource=previous_view_state hiddenBefore=${f.before.values.count { it.hidden == true }} hiddenAfter=${after.values.count { it.hidden == true }} " +
             "inShelfBefore=${f.before.values.count { it.shelf == true }} inShelfAfter=${after.values.count { it.shelf == true }} " +
@@ -307,11 +321,13 @@ internal class P0StageOneHook(
             "focusNotifCount=${value { interactor?.let { access.field(it, "focusNotifCount") } }} expansionChanging=${value { access.field(f.ambient, "mExpansionChanging") }} " +
             "lastVisibleRowId=${after.entries.lastOrNull { it.value.hidden == false }?.key?.let(System::identityHashCode) ?: "unknown"} " +
             "firstHiddenRowId=${after.entries.firstOrNull { it.value.hidden == true }?.key?.let(System::identityHashCode) ?: "unknown"} " +
-            "changedTotal=${changes.size} truncated=${(changes.size - 8).coerceAtLeast(0)} rejectedNested=${f.rejectedNested} " +
+            "changedTotal=${changes.size} truncated=${(changes.size - 8).coerceAtLeast(0)} changeKind=structural rejectedNested=${f.rejectedNested} " +
+            "firstServedHostLine=${f.firstServedHostLine ?: "unknown"} servedHostLines=${f.servedHostLines.entries.joinToString(",") { "${it.key}:${it.value}" }.ifEmpty { "unknown" }} " +
+            "readSiteSource=runtime_stack_line firstServedStage=unknown takeReadVerified=unknown " +
             "guardNanos=${f.readNanos} completed=$completed throw=${!completed}", f)
         if (!f.eligible && completed && s.gate.recoveryPending && !f.cleanupFailed) {
             s.gate.recovered()
-            record(s, "p0.rollback", "phase=restored cause=host_ssa_pass observed=true recoveryRound=${s.budgetRound ?: "unknown"} " +
+            record(s, "p0.rollback", "component=A fullRestore=false phase=restored cause=host_ssa_pass observed=true recoveryRound=${s.budgetRound ?: "unknown"} " +
                 "scope=A_state_only servedCount=${f.served} restoredIntrinsic=unknown restoredContent=unknown restoredAmbientContent=unknown restoredScrollRange=unknown", f, true)
         }
         if (!f.eligible && s.active) { s.active = false; record(s, "p0.gate", "component=A result=skipped action=disable reason=scope_exit eligible=false", f) }

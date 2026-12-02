@@ -47,7 +47,7 @@ class ModuleEntry : XposedModule() {
                 catch (error: Exception) { engine.failure("placement.initialize", error) }
                 catch (error: LinkageError) { engine.failure("placement.link", error) }
                 if (BuildConfig.P0_STAGE == 1 && installed != null) {
-                    try { p0Experiment = P0StageOneHook(engine, placement::p0Scope, snapshot.disableKeyguardScroll).install(param.classLoader) }
+                    try { p0Experiment = P0StageOneHook(engine, placement::p0Scope, snapshot.disableKeyguardScroll, snapshot.topDown).install(param.classLoader) }
                     catch (error: Exception) { engine.failure("p0.stage1.initialize", error) }
                     catch (error: LinkageError) { engine.failure("p0.stage1.link", error) }
                 }

@@ -1,0 +1,30 @@
+package com.forgetwolf.miquidass.hook.scroll.p0
+
+import com.forgetwolf.miquidass.hook.diagnostics.P0Fingerprint
+import org.junit.Assert.*
+import org.junit.Test
+
+class P0FingerprintTest {
+    @Test fun changingCallIdsAndTimingsDoNotDefeatEventDeduplication() {
+        assertEquals(P0Fingerprint.event("p0.exit", "gateEnabled=true lastASsaCallId=12 guardNanos=100"),
+            P0Fingerprint.event("p0.exit", "gateEnabled=true lastASsaCallId=13 guardNanos=250"))
+        assertNotEquals(P0Fingerprint.event("p0.a", "changedTotal=0"), P0Fingerprint.event("p0.a", "changedTotal=1"))
+    }
+    @Test fun yOnlyAnimationDoesNotBecomeStructuralSummaryChanges() {
+        val before = "visibility=0 hidden=false inShelf=false y=100.0 height=182 isLastNotif=true layoutIndex=2"
+        val after = before.replace("y=100.0", "y=230.75")
+        assertEquals(P0Fingerprint.structuralRow(before), P0Fingerprint.structuralRow(after))
+        assertNotEquals(before, after) // The actual Y sample is still available for output.
+    }
+    @Test fun heightVisibilityAndLastChangesRemainObservable() {
+        val baseline = "visibility=0 hidden=false inShelf=false y=1.0 height=182 isLastNotif=true layoutIndex=2"
+        listOf("height=182" to "height=300", "hidden=false" to "hidden=true",
+            "isLastNotif=true" to "isLastNotif=false", "layoutIndex=2" to "layoutIndex=3").forEach { (old, new) ->
+            assertNotEquals(P0Fingerprint.structuralRow(baseline), P0Fingerprint.structuralRow(baseline.replace(old, new)))
+        }
+    }
+    @Test fun runtimeHostLineIsRawEvidenceNotADecompiledReadSiteLabel() {
+        val trace = arrayOf(StackTraceElement(P0ReadPolicy.SSA, "resetViewStates", "R8", 21))
+        assertEquals(21, P0ReadPolicy.directSsaFrame(trace)?.lineNumber)
+    }
+}

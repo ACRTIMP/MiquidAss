@@ -20,14 +20,13 @@ internal class P0Diagnostics(private val stage: Int) {
             val key = "${link.session}:$event:$row"
             // Keep actual measurements in output, but changing timers/Y animation alone do not
             // defeat bounded state deduplication. Structural row changes still include current Y.
-            val fingerprint = detail.replace(Regex("guardNanos=[^ ]+"), "guardNanos=sample")
-                .let { if (event == "p0.row") it.replace(Regex(" y=[^ ]+"), " y=sample") else it }
+            val fingerprint = P0Fingerprint.event(event, detail)
             if (!force && previous[key] == fingerprint) { suppressed++; return }
             previous[key] = fingerprint
             recorder.record(event, "t=${SystemClock.elapsedRealtime()} pid=${Process.myPid()} " +
                 "sessionId=${link.session} budgetRound=${link.round ?: "unknown"} " +
                 "ssaCallId=${link.ssa ?: "unknown"} stackEndCallId=unknown depth=${link.depth} " +
-                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage " +
+                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=2 " +
                 "enabledComponents=A suppressed=$suppressed $detail")
         } catch (_: Exception) { /* Observation must not change behavior. */ }
         catch (_: LinkageError) { }
