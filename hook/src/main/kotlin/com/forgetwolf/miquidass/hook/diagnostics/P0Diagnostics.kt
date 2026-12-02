@@ -26,7 +26,7 @@ internal class P0Diagnostics(private val stage: Int) {
             recorder.record(event, "t=${SystemClock.elapsedRealtime()} pid=${Process.myPid()} " +
                 "sessionId=${link.session} budgetRound=${link.round ?: "unknown"} " +
                 "ssaCallId=${link.ssa ?: "unknown"} stackEndCallId=unknown depth=${link.depth} " +
-                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=3 " +
+                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=4 " +
                 "enabledComponents=A suppressed=$suppressed $detail")
         } catch (_: Exception) { /* Observation must not change behavior. */ }
         catch (_: LinkageError) { }

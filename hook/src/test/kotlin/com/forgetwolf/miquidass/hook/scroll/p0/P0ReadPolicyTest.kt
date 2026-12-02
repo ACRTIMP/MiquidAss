@@ -72,4 +72,36 @@ class P0ReadPolicyTest {
         assertEquals("unknown.bridge.Hook", P0ReadPolicy.firstCallerFrame(trace)?.className)
         assertNull(P0ReadPolicy.directSsaFrame(trace))
     }
+    @Test fun verifiedObfuscatedChainFrameDoesNotHideTheDirectSsaCaller() {
+        val trace = arrayOf(frame("kotlinx.coroutines.flow.StateFlowImpl", "getValue"),
+            frame("j2", "b"), frame(P0ReadPolicy.SSA, "resetViewStates"))
+        assertEquals("j2", P0ReadPolicy.firstCallerFrame(trace)?.className)
+        assertEquals(P0ReadPolicy.SSA, P0ReadPolicy.firstHostFrame(trace)?.className)
+        assertTrue(P0ReadPolicy.directSsaRead(trace, setOf("j2")))
+        assertFalse(P0ReadPolicy.directSsaRead(trace)) // No hardcoded j2 exemption.
+    }
+    @Test fun frameworkBridgeCannotConcealANestedHostSubscriber() {
+        val trace = arrayOf(frame("j2", "b"),
+            frame("com.miui.systemui.notification.data.repository.NotificationNumRepositoryImpl", "emit"),
+            frame(P0ReadPolicy.SSA, "resetViewStates"))
+        assertFalse(P0ReadPolicy.directSsaRead(trace, setOf("j2")))
+        assertEquals("com.miui.systemui.notification.data.repository.NotificationNumRepositoryImpl",
+            P0ReadPolicy.firstHostFrame(trace)?.className)
+    }
+    @Test fun bridgeWithoutHostAndUnknownNonhostCallbacksRemainRejected() {
+        assertFalse(P0ReadPolicy.directSsaRead(arrayOf(frame("j2", "b")), setOf("j2")))
+        assertFalse(P0ReadPolicy.directSsaRead(arrayOf(frame("j2", "b"), frame("another.module.Callback", "read"),
+            frame(P0ReadPolicy.SSA, "resetViewStates")), setOf("j2")))
+        assertFalse(P0ReadPolicy.directSsaRead(arrayOf(frame("j2", "b"), frame("com.miui.other.Reader", "read"),
+            frame(P0ReadPolicy.SSA, "resetViewStates")), setOf("j2")))
+    }
+    private open class ChainBase
+    private class ChainChild : ChainBase()
+    @Test fun runtimeHierarchyIncludesActualChainBasesWithoutObjectOrGuessedNames() {
+        val classes = P0ReadPolicy.chainHierarchy(ChainChild::class.java)
+        assertTrue(classes.contains(ChainChild::class.java.name))
+        assertTrue(classes.contains(ChainBase::class.java.name))
+        assertFalse(classes.contains("java.lang.Object"))
+        assertFalse(classes.contains("j2"))
+    }
 }

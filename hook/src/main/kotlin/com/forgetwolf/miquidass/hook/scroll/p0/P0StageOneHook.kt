@@ -54,6 +54,12 @@ internal class P0StageOneHook(
         var rejectedFrame: StackTraceElement? = null
         var rejectedReason: String? = null
         var firstSsaReceiverId: Int? = null
+        var actualChainClass: String? = null
+        var verifiedChainClasses = emptySet<String>()
+        var rawCallerFrame: StackTraceElement? = null
+        var selectedHostFrame: StackTraceElement? = null
+        var callerSampleReceiverMatched = false
+        var bridgeFilteredCount = 0
         var served = 0
         var rejectedCallers = 0
         var firstA: Int? = null
@@ -266,8 +272,22 @@ internal class P0StageOneHook(
                     if (!frame.serving || (!matched && !sampleMismatch)) return@after original
                     val start = System.nanoTime()
                     try {
-                        val candidate = P0ReadPolicy.firstCallerFrame(Thread.currentThread().stackTrace)
-                        val direct = candidate?.className == P0ReadPolicy.SSA && candidate.methodName == "resetViewStates"
+                        val chainClass = chain.javaClass
+                        if (frame.actualChainClass != chainClass.name) {
+                            frame.actualChainClass = chainClass.name
+                            frame.verifiedChainClasses = P0ReadPolicy.chainHierarchy(chainClass)
+                        }
+                        val trace = Thread.currentThread().stackTrace
+                        val raw = P0ReadPolicy.firstCallerFrame(trace)
+                        val candidate = P0ReadPolicy.firstCallerFrame(trace, frame.verifiedChainClasses)
+                        val selectedHost = P0ReadPolicy.firstHostFrame(trace)
+                        val direct = P0ReadPolicy.directSsaFrame(trace, frame.verifiedChainClasses) != null
+                        if (matched || frame.rawCallerFrame == null) {
+                            frame.rawCallerFrame = raw
+                            frame.selectedHostFrame = selectedHost
+                            frame.callerSampleReceiverMatched = matched
+                        }
+                        if (raw != candidate) frame.bridgeFilteredCount++
                         if (direct) {
                             frame.ssaCallerCount++
                             frame.firstSsaReceiverId = frame.firstSsaReceiverId ?: System.identityHashCode(chain.thisObject)
@@ -311,7 +331,7 @@ internal class P0StageOneHook(
                 }
             }
         }?.let { handles ->
-            engine.log("p0 stage=1 enabledComponents=A installed=true F=reserved W=reserved callerGuard=host_stack_trace deviceVerification=pending")
+            engine.log("p0 stage=1 diagRevision=4 enabledComponents=A installed=true F=reserved W=reserved callerGuard=verified_chain_then_host deviceVerification=pending")
             AutoCloseable { handles.close(); reads.remove(); ssaParents.remove(); budgets.remove(); owners.clear(); keyIds.clear() }
         }
     }
@@ -356,11 +376,16 @@ internal class P0StageOneHook(
             catch (_: Exception) { null } catch (_: LinkageError) { null }
         // Scalar read failures remain unknown; they do not affect the A gate.
         val rejected = f.rejectedFrame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
+        val rawCaller = f.rawCallerFrame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
+        val selectedHost = f.selectedHostFrame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
         record(s, "p0.a", "scopeEntered=true eligible=${f.eligible} emptyPass=$emptyPass expectedSize=${f.expected.size} " +
             "getValueCallsSeen=${f.callsSeen} receiverMatched=${f.receiverMatched} receiverMatchedCount=${f.receiverMatchedCount} " +
             "ssaCallerCount=${f.ssaCallerCount} ssaCallerServed=${f.ssaCallerServed} mismatchedSsaCallerCount=${f.mismatchedSsaCallers} " +
             "receiverMismatchChecks=${f.mismatchChecks} receiverMismatchCheckLimit=8 " +
             "expectedReceiverId=${System.identityHashCode(f.delegate)} firstSsaReceiverId=${f.firstSsaReceiverId ?: "unknown"} " +
+            "callerPolicy=verified_chain_then_host actualChainClass=${f.actualChainClass ?: "unknown"} " +
+            "verifiedChainClasses=${f.verifiedChainClasses.sorted().joinToString(",").ifEmpty { "unknown" }} " +
+            "rawCallerFrame=$rawCaller selectedHostFrame=$selectedHost callerSampleReceiverMatched=${f.callerSampleReceiverMatched} bridgeFilteredCount=${f.bridgeFilteredCount} " +
             "rejectedHostFrame=$rejected rejectedReason=${f.rejectedReason ?: "none"} servedCount=${f.served} missCount=${s.misses.count} missLimit=3 " +
             "skipReason=${if (!s.gate.enabled) s.gate.reason else f.skip} vCount=${f.v} aValue=${f.lastA ?: "unknown"} " +
             "firstA=${f.firstA ?: "unknown"} finalCollectionSize=${actual.size} takeSize=${if (f.served > 0) actual.size else "unknown"} takeSizeSource=derived " +

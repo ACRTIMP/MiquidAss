@@ -3,20 +3,29 @@ package com.forgetwolf.miquidass.hook.scroll.p0
 /** No Android/Flow mutation. A is an index bound, not a notification count. */
 internal object P0ReadPolicy {
     const val SSA = "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm"
+    private val bridgePrefixes = listOf("java.", "android.", "dalvik.", "kotlin.", "kotlinx.",
+        "io.github.libxposed.", "org.lsposed.", "de.robv.android.xposed.", "com.forgetwolf.miquidass.hook.")
 
-    fun directSsaRead(trace: Array<StackTraceElement>): Boolean = directSsaFrame(trace) != null
+    fun directSsaRead(trace: Array<StackTraceElement>, verifiedChainClasses: Set<String> = emptySet()): Boolean =
+        directSsaFrame(trace, verifiedChainClasses) != null
 
-    fun directSsaFrame(trace: Array<StackTraceElement>): StackTraceElement? {
-        return firstCallerFrame(trace)?.takeIf { it.className == SSA && it.methodName == "resetViewStates" }
+    fun directSsaFrame(trace: Array<StackTraceElement>, verifiedChainClasses: Set<String> = emptySet()): StackTraceElement? {
+        val host = firstHostFrame(trace) ?: return null
+        // Merely finding SSA somewhere below an unknown callback is not sufficient.
+        return host.takeIf { it.className == SSA && it.methodName == "resetViewStates" &&
+            firstCallerFrame(trace, verifiedChainClasses) == it }
     }
 
-    fun firstCallerFrame(trace: Array<StackTraceElement>): StackTraceElement? {
-        // Ignore framework/bridge frames, then require the first host frame to be SSA itself.
-        // An inlined/missing caller is unknown and must keep the original value.
-        val bridgePrefixes = listOf("java.", "android.", "dalvik.", "kotlin.", "kotlinx.",
-            "io.github.libxposed.", "org.lsposed.", "de.robv.android.xposed.", "com.forgetwolf.miquidass.hook.")
-        return trace.firstOrNull { frame -> bridgePrefixes.none { frame.className.startsWith(it) } }
+    fun firstHostFrame(trace: Array<StackTraceElement>): StackTraceElement? = trace.firstOrNull {
+        it.className.startsWith("com.android.systemui.") || it.className.startsWith("com.miui.")
     }
+
+    fun firstCallerFrame(trace: Array<StackTraceElement>, verifiedChainClasses: Set<String> = emptySet()): StackTraceElement? =
+        trace.firstOrNull { frame -> frame.className !in verifiedChainClasses && bridgePrefixes.none { frame.className.startsWith(it) } }
+
+    /** The caller supplies an actual XposedInterface.Chain instance's class, never a guessed name. */
+    fun chainHierarchy(type: Class<*>): Set<String> = generateSequence(type) { it.superclass }
+        .takeWhile { it != Any::class.java }.map { it.name }.toSet()
 
     fun indexBound(actual: List<Any>, expected: List<Any>): Int? =
         actual.size.takeIf { actual.size == expected.size && actual.indices.all { actual[it] === expected[it] } }
