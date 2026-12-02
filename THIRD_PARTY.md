@@ -2,7 +2,10 @@
 
 This records the current development tree, not a completed APK dependency audit. The first
 GitHub Actions build must pass packaging checks before any claim about the final APK contents.
-The project's own distribution license has not yet been selected by the owner.
+The project's licensable original software is licensed under Apache-2.0; see `LICENSE`.
+Maintainer-authored analysis reports and handoff documents use CC-BY-SA-4.0 within the
+scope in `ANALYSIS_LICENSE.md`. These grants do not relicense the third-party or
+vendor-derived material identified below; its existing rights and terms remain in force.
 
 ## Declared dependencies
 
