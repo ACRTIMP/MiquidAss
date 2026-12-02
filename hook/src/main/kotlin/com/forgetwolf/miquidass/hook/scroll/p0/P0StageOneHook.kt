@@ -36,6 +36,8 @@ internal class P0StageOneHook(
         var last = emptyList<WeakReference<View>>()
         var active = false
         var lastSsa: Long? = null
+        var capturedAcceptedCaller = false
+        var capturedRejectedCaller = false
         val rowSignatures = java.util.WeakHashMap<View, String>()
     }
     private class Budget(val state: State?, val round: Long, val parent: Budget?, val eligible: Boolean)
@@ -63,6 +65,8 @@ internal class P0StageOneHook(
         var bridgeFilteredCount = 0
         var frameworkFrames: P0FrameworkFrames? = null
         var callerDecisionReason = "unobserved"
+        var leadingRuntimeSkipped = 0
+        val callerSamples = mutableListOf<String>()
         var guardBusy = false
         var guardReentryCount = 0
         var served = 0
@@ -299,6 +303,15 @@ internal class P0StageOneHook(
                             frame.selectedHostFrame = selectedHost
                             frame.callerSampleReceiverMatched = matched
                             frame.callerDecisionReason = decision.reason
+                            frame.leadingRuntimeSkipped = decision.leadingRuntimeSkipped
+                        }
+                        // Capture at most one accepted + one rejected TARGET read per session.
+                        // Formatting is buffered; Log is only emitted after SSA, never in getValue.
+                        val captureCaller = matched && if (direct) !frame.state.capturedAcceptedCaller else !frame.state.capturedRejectedCaller
+                        if (captureCaller) {
+                            if (direct) frame.state.capturedAcceptedCaller = true else frame.state.capturedRejectedCaller = true
+                            frame.callerSamples += "receiverMatched=true direct=$direct callerDecisionReason=${decision.reason} " +
+                                "leadingRuntimeSkipped=${decision.leadingRuntimeSkipped} " + P0ReadPolicy.callerTrace(trace)
                         }
                         if (raw != candidate) frame.bridgeFilteredCount++
                         if (direct) {
@@ -348,7 +361,7 @@ internal class P0StageOneHook(
                 }
             }
         }?.let { handles ->
-            engine.log("p0 stage=1 diagRevision=5 enabledComponents=A installed=true F=reserved W=reserved callerGuard=verified_framework_loader_then_host deviceVerification=pending")
+            engine.log("p0 stage=1 diagRevision=6 enabledComponents=A installed=true F=reserved W=reserved callerGuard=leading_getter_marker_then_verified_framework_then_host deviceVerification=pending")
             AutoCloseable { handles.close(); reads.remove(); ssaParents.remove(); budgets.remove(); frameworkCaches.remove(); owners.clear(); keyIds.clear() }
         }
     }
@@ -395,15 +408,16 @@ internal class P0StageOneHook(
         val rejected = f.rejectedFrame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
         val rawCaller = f.rawCallerFrame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
         val selectedHost = f.selectedHostFrame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
+        f.callerSamples.forEach { record(s, "p0.caller", it, f, force = true) }
         record(s, "p0.a", "scopeEntered=true eligible=${f.eligible} emptyPass=$emptyPass expectedSize=${f.expected.size} " +
             "getValueCallsSeen=${f.callsSeen} receiverMatched=${f.receiverMatched} receiverMatchedCount=${f.receiverMatchedCount} " +
             "ssaCallerCount=${f.ssaCallerCount} ssaCallerServed=${f.ssaCallerServed} mismatchedSsaCallerCount=${f.mismatchedSsaCallers} " +
             "receiverMismatchChecks=${f.mismatchChecks} receiverMismatchCheckLimit=8 " +
             "expectedReceiverId=${System.identityHashCode(f.delegate)} firstSsaReceiverId=${f.firstSsaReceiverId ?: "unknown"} " +
-            "callerPolicy=verified_framework_loader_then_host actualChainClass=${f.actualChainClass ?: "unknown"} " +
+            "callerPolicy=leading_getter_marker_then_verified_framework_then_host actualChainClass=${f.actualChainClass ?: "unknown"} " +
             "verifiedChainClasses=${f.verifiedChainClasses.sorted().joinToString(",").ifEmpty { "unknown" }} " +
             "rawCallerFrame=$rawCaller selectedHostFrame=$selectedHost callerSampleReceiverMatched=${f.callerSampleReceiverMatched} bridgeFilteredCount=${f.bridgeFilteredCount} " +
-            "callerDecisionReason=${f.callerDecisionReason} frameworkLoaderId=${f.frameworkFrames?.loader?.let(System::identityHashCode) ?: "unknown"} " +
+            "callerDecisionReason=${f.callerDecisionReason} leadingRuntimeSkipped=${f.leadingRuntimeSkipped} frameworkLoaderId=${f.frameworkFrames?.loader?.let(System::identityHashCode) ?: "unknown"} " +
             "hostLoaderId=${f.frameworkFrames?.hostLoader?.let(System::identityHashCode) ?: "unknown"} moduleLoaderId=${f.frameworkFrames?.moduleLoader?.let(System::identityHashCode) ?: "unknown"} " +
             "frameworkLoaderIsolated=${f.frameworkFrames?.isolated ?: "unknown"} frameworkCacheSize=${f.frameworkFrames?.cacheSize ?: "unknown"} " +
             "frameworkResolveAttempts=${f.frameworkFrames?.resolutionAttempts ?: "unknown"} frameworkCacheHits=${f.frameworkFrames?.cacheHits ?: "unknown"} " +

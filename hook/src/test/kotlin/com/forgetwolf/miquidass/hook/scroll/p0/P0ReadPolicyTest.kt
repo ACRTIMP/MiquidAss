@@ -104,4 +104,59 @@ class P0ReadPolicyTest {
         assertFalse(classes.contains("java.lang.Object"))
         assertFalse(classes.contains("j2"))
     }
+    private fun marker(method: String = "getValue", line: Int = -4) =
+        StackTraceElement("unresolved.runtime.Getter", method, "Dobby", line)
+    private val chainFrame get() = frame("verified.Chain", "b")
+    private val ssaFrame get() = frame(P0ReadPolicy.SSA, "resetViewStates")
+    private fun decide(vararg frames: StackTraceElement) =
+        P0ReadPolicy.callerDecision(arrayOf(*frames), setOf("verified.Chain"), null)
+
+    @Test fun leadingGetterMarkerRequiresARealVerifiedFrameworkBoundary() {
+        val decision = decide(marker(), chainFrame, ssaFrame)
+        assertTrue(decision.direct)
+        assertEquals(1, decision.leadingRuntimeSkipped)
+        assertEquals("runtime_without_verified_framework", decide(marker(), ssaFrame).reason)
+    }
+    @Test fun getterMarkerAfterChainStaysRejectedAndTraceShowsItsOrder() {
+        val trace = arrayOf(chainFrame, marker(), ssaFrame)
+        val decision = decide(*trace)
+        assertFalse(decision.direct)
+        assertEquals("runtime_frame_after_framework", decision.reason)
+        assertEquals(0, decision.leadingRuntimeSkipped)
+        val diagnostic = P0ReadPolicy.callerTrace(trace)
+        assertTrue(diagnostic.contains("0:verified.Chain.b:1:host|1:unresolved.runtime.Getter.getValue:-4:Dobby|2:"))
+    }
+    @Test fun unknownSourceNativeAndOtherNegativeLinesAreNotBlanketExemptions() {
+        listOf(-1, -2, -3, -5, 0, 1).forEach { line ->
+            assertFalse("line=$line", decide(marker(line = line), chainFrame, ssaFrame).direct)
+        }
+        assertFalse(decide(marker(method = "callback"), chainFrame, ssaFrame).direct)
+    }
+    @Test fun leadingMarkerCannotConcealJavaOrHostSubscribersOrMissingHost() {
+        assertFalse(decide(marker(), frame("other.module.Callback", "read"), chainFrame, ssaFrame).direct)
+        assertFalse(decide(marker(), chainFrame, frame("com.miui.Repository", "emit"), ssaFrame).direct)
+        assertFalse(decide(marker(), chainFrame).direct)
+        assertFalse(decide(marker(), chainFrame, frame(P0ReadPolicy.SSA, "updateViewWithShelf"), ssaFrame).direct)
+    }
+    @Test fun captureWrappersDoNotCloseTheLeadingBoundary() {
+        assertTrue(decide(frame("java.lang.Thread", "getStackTrace"),
+            frame("com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook", "invoke"),
+            marker(), chainFrame, ssaFrame).direct)
+    }
+    @Test fun traceIsBoundedStopsAtFirstHostAndSanitizesTokens() {
+        val trace = arrayOf(frame("other.bad name", "call with spaces"), chainFrame, ssaFrame, frame("after.Host", "unused"))
+        val bounded = P0ReadPolicy.callerTrace(trace, 2)
+        assertTrue(bounded.contains("callerTraceTruncated=true"))
+        assertTrue(bounded.contains("callerTraceFrames=3"))
+        assertTrue(bounded.contains("other.bad_name.call_with_spaces"))
+        assertFalse(P0ReadPolicy.callerTrace(trace).contains("after.Host"))
+        assertTrue(P0ReadPolicy.callerTrace(emptyArray()).contains("callerTraceHostPresent=false"))
+    }
+    @Test fun traceCharacterBudgetKeepsLogcatSummaryIntact() {
+        val long = Array(24) { StackTraceElement("x".repeat(200), "m".repeat(200), "f".repeat(200), -4) }
+        val diagnostic = P0ReadPolicy.callerTrace(long)
+        assertTrue(diagnostic.length < 2700)
+        assertTrue(diagnostic.contains("callerTraceTruncated=true"))
+        assertTrue(diagnostic.contains("callerTraceHostPresent=false"))
+    }
 }

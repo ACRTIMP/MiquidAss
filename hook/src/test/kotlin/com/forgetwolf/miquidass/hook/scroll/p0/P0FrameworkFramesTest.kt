@@ -86,4 +86,12 @@ class P0FrameworkFramesTest {
         assertEquals(1, resolver.resolutionAttempts)
         assertEquals(1, resolver.cacheSize)
     }
+    @Test fun loaderVerifiedDispatcherClosesTheLeadingMarkerBoundary() {
+        val resolver = policy(fixtureLoader(one))
+        val marker = StackTraceElement("unknown.Runtime", "getValue", "Dobby", -4)
+        val host = frame(P0ReadPolicy.SSA, "resetViewStates")
+        assertTrue(P0ReadPolicy.callerDecision(arrayOf(marker, frame(one, "callback"), host), emptySet(), resolver).direct)
+        assertEquals("runtime_frame_after_framework", P0ReadPolicy.callerDecision(
+            arrayOf(frame(one, "callback"), marker, host), emptySet(), resolver).reason)
+    }
 }
