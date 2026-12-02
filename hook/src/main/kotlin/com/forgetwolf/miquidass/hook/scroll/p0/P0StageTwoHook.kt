@@ -271,7 +271,8 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
                         p.before = host.content(p.stack)
                         val state = states[p.stack]
                         p.captureCaller = state != null && (state.probeSamples < 2 || (state.recovery.pending && state.probeSamples < 4))
-                        if (p.captureCaller && state != null) state.probeSamples++
+                        // Consume the sample budget only when the getter actually produces a trace.
+                        // viewport/skip stackEnd passes must not starve the intrinsic branch.
                         p.entryBranch = when {
                             host.number(p.stack, "getQsExpansionFraction") > 0f -> "qs"
                             host.invoke(p.stack, "shouldSkipHeightUpdate") == true -> "skip"
@@ -318,6 +319,7 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
                         val trace = Thread.currentThread().stackTrace
                         p.trace = trace; p.chainType = chain.javaClass // No Log, reflection or string formatting in this public getter.
                         p.real = original
+                        states[p.stack]?.let { it.probeSamples++ }
                     }
                 }
                 original // W is NEVER applied in stage2.
