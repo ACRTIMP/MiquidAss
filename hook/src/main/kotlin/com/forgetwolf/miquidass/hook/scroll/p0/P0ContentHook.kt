@@ -23,6 +23,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     private class State(val token: Any) {
         val recovery = P0ContentRecovery()
         var probeSamples = 0
+        // Session-local proof of the actual getter call path, NOT a height budget.
+        // A previously verified session need not bootstrap again after scope suspension.
         var capability = false
         var budget: P0WindowBudget? = null
     }
@@ -30,6 +32,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var readiness: P0StageOneHook.ContentReadiness? = null
         var state: State? = null
         var snapshot: P0ContentPolicy.Snapshot? = null
+        var capabilityAtEntry = false
         var before: Map<String, String>? = null
         var skip = "none"
         var computes = 0; var completedComputes = 0; var throwingComputes = 0; var direct = 0; var nested = 0; var rejected = 0
@@ -60,6 +63,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var applied = false; var miss = "none"; var source = "none"
         var budgetUpdate: Long? = null
         var windowVerified: Boolean? = null
+        var capabilityRetained = false
     }
     private fun mainThread() = Looper.myLooper() === Looper.getMainLooper()
     private fun safe(block: () -> Unit) { try { block() } catch (_: Exception) { } catch (_: LinkageError) { } }
@@ -98,12 +102,13 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     private fun serveWindow(chain: XposedInterface.Chain, p: Probe, original: Any?): Any? {
         val s = states[p.stack]
         val f = p.update
-        fun miss(reason: String): Any? {
+        fun miss(reason: String, retainCapability: Boolean = false): Any? {
             p.miss = reason
-            s?.capability = false
+            p.capabilityRetained = retainCapability && s?.capability == true
+            if (!p.capabilityRetained) s?.capability = false
+            s?.budget = null
             if (f?.applied == true || (f == null && s?.recovery?.dirty == true)) {
                 f?.wMiss = true
-                s?.budget = null
                 s?.recovery?.invalidate(reason)
             }
             return original
@@ -118,7 +123,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             if (!decision.direct) return miss("W_caller_unverified")
             p.directReads++
             val r = ready(p.stack)
-            if (s == null || r == null || r.readiness == "unready" || r.token !== s.token) return miss("W_scope_unready")
+            if (s == null || r == null || r.readiness == "unready" || r.token !== s.token)
+                return miss("W_scope_unready", s != null && r != null && r.token === s.token && r.readiness == "unready")
             if (branch(p.stack) != "intrinsic" || p.parent != null) return miss("W_branch_or_reentry")
             // Bootstrap in a V-only pass; never requires F to have been served first.
             s.capability = true
@@ -139,16 +145,22 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     }
     private fun finishWindow(p: Probe, completed: Boolean) {
         val s = states[p.stack]
-        fun invalidate(reason: String) {
+        fun invalidate(reason: String, retainCapability: Boolean = false) {
             if (p.miss == "none" || p.miss == "F_not_applied") p.miss = reason
-            s?.budget = null; s?.capability = false
+            // Never retain numeric budgets across a scope exit. Only the same-session
+            // call-path proof survives an otherwise completed, ordinary suspension.
+            s?.budget = null
+            p.capabilityRetained = retainCapability && s?.capability == true
+            if (!p.capabilityRetained) s?.capability = false
             s?.recovery?.invalidate(reason)
             p.update?.takeIf { it.applied }?.wMiss = true
         }
         try {
             val r = ready(p.stack)
             if (!completed || r == null || r.readiness == "unready" || r.token !== s?.token) {
-                invalidate("W_exit_unready"); return
+                invalidate("W_exit_unready", completed && s != null && r != null &&
+                    r.token === s.token && r.readiness == "unready")
+                return
             }
             if (p.applied) {
                 val target = p.candidate
@@ -172,10 +184,11 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         try {
             f.readiness = ready(stack)
             f.readiness?.let { f.state = state(stack, it) }
+            f.capabilityAtEntry = f.state?.capability == true
             if (windowEnabled) f.state?.budget = null
             f.scrim = host.scrim(stack)
             f.before = host.contentValues(stack)
-            record(f, "p0.begin", "component=F contextKind=stage${stage}_content_update aReadiness=${f.readiness?.readiness ?: "unready"} parentPresent=${f.parent != null}")
+            record(f, "p0.begin", "component=F contextKind=stage${stage}_content_update aReadiness=${f.readiness?.readiness ?: "unready"} parentPresent=${f.parent != null} wCapabilityAtEntry=${f.capabilityAtEntry}")
             if (f.parent == null && f.readiness?.readiness != "unready" && f.readiness != null) {
                 f.collecting = true
                 try { f.snapshot = host.snapshot(stack) } finally { f.collecting = false }
@@ -281,7 +294,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 record(f, "p0.gate", "component=F result=${if (f.applied) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${f.skip} eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
                 record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
                 record(f, "p0.content", "phase=update_exit completed=$completed fApplied=${f.applied} fFallback=${f.skip} " +
-                    "aReadiness=${f.readiness?.readiness ?: "unready"} beforeSource=update_entry " +
+                    "aReadiness=${f.readiness?.readiness ?: "unready"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} beforeSource=update_entry " +
                     "${host.render(f.before, "Before")} ${host.render(after, "After")} clampCalls=${f.clampCalls} clampObservedY=${f.clampedY ?: "unknown"} " +
                     "contentNotifications=${f.contentNotifications} notifiedHeight=${f.notifiedHeight ?: "unknown"}")
                 record(f, "p0.compute.v", "component=F limit=${host.int(f.stack, "mMaxDisplayedNotifications")} originalVHeight=${f.originalV ?: "unknown"} " +
@@ -406,7 +419,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     if (r != null) diag.record("p0.stackend", P0Diagnostics.Link(r.sessionId,
                         p.update?.takeIf { it.stack === p.stack }?.readiness?.round, null,
                         generateSequence(p) { it.parent }.count(), System.identityHashCode(p.stack), p.id, p.update?.id),
-                        "component=W wProbeOnly=${!windowEnabled} wApplied=${p.applied} wSource=${p.source} wMiss=${p.miss} budgetUpdateCallId=${p.budgetUpdate ?: "unknown"} independent=${p.update == null} wProbeHit=${p.actualReads > 0} wProbeCallerVerified=${p.callerVerified} wProbeCallerReason=${p.callerReason} getterHitCount=${p.actualReads} directGetterHitCount=${p.directReads} " +
+                        "component=W wProbeOnly=${!windowEnabled} wApplied=${p.applied} wSource=${p.source} wMiss=${p.miss} wCapabilityVerified=${states[p.stack]?.capability == true} wCapabilityRetained=${p.capabilityRetained} budgetUpdateCallId=${p.budgetUpdate ?: "unknown"} independent=${p.update == null} wProbeHit=${p.actualReads > 0} wProbeCallerVerified=${p.callerVerified} wProbeCallerReason=${p.callerReason} getterHitCount=${p.actualReads} directGetterHitCount=${p.directReads} " +
                         "wProbeValue=${p.candidate ?: "unknown"} getterRealValue=${p.real ?: "unknown"} windowVerified=${p.windowVerified ?: "unknown"} " +
                         "wBranch=${if (p.directReads > 0) "intrinsic" else p.entryBranch} wProbeBranch=${if (p.directReads > 0) "intrinsic" else p.entryBranch} branchObserved=${p.directReads > 0} " +
                         "branchSource=${if (p.directReads > 0) "actual_direct_getter" else "entry_conditions"} " +
@@ -431,7 +444,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 original // Stage2 remains read-only; stage3 only transforms a verified stackEnd read.
             }
         }?.let { handles ->
-            engine.log("p0 stage=$stage diagRevision=1 enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
+            engine.log("p0 stage=$stage diagRevision=${if (windowEnabled) 2 else 1} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
             AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); frameworkCaches.remove(); states.clear() }
         }
     }
