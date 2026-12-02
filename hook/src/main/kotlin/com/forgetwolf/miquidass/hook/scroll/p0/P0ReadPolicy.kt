@@ -6,50 +6,63 @@ internal object P0ReadPolicy {
     private val bridgePrefixes = listOf("java.", "android.", "dalvik.", "kotlin.", "kotlinx.",
         "io.github.libxposed.", "org.lsposed.", "de.robv.android.xposed.", "com.forgetwolf.miquidass.hook.")
     data class CallerDecision(val host: StackTraceElement?, val blocker: StackTraceElement?, val reason: String,
-                              val leadingRuntimeSkipped: Int = 0) {
+                              val getterTrampolineFrame: StackTraceElement? = null) {
         val direct get() = host?.className == SSA && host.methodName == "resetViewStates" && blocker == null
+        val getterTrampolineSkipped get() = getterTrampolineFrame != null
     }
 
     fun callerDecision(trace: Array<StackTraceElement>, verifiedChainClasses: Set<String>,
                        frameworkFrames: P0FrameworkFrames?): CallerDecision {
         val host = firstHostFrame(trace) ?: return CallerDecision(null, null, "missing_host_frame")
-        // A nested host subscriber cannot become a bridge, even if a loader could resolve it.
+        // Check the first host BEFORE treating any intermediate frame as a bridge.
         if (host.className != SSA || host.methodName != "resetViewStates")
             return CallerDecision(host, host, "nested_host_caller")
+        val hostIndex = trace.indexOfFirst { it === host }
+        fun isWrapper(frame: StackTraceElement) = frame.className in verifiedChainClasses ||
+            bridgePrefixes.any { frame.className.startsWith(it) }
+        fun isGetterMarker(frame: StackTraceElement) = frame.lineNumber == -4 && frame.methodName == "getValue"
+        // Count candidate unknown markers before accepting any; adjacency alone would obscure duplicates.
+        val markers = (0 until hostIndex).count { !isWrapper(trace[it]) && isGetterMarker(trace[it]) }
         var seenFramework = false
-        var runtimeSkipped = 0
-        fun result(blocker: StackTraceElement?, reason: String) = CallerDecision(host, blocker, reason, runtimeSkipped)
-        for (frame in trace) {
-            if (frame === host) break
+        var trampoline: StackTraceElement? = null
+        fun result(blocker: StackTraceElement?, reason: String) = CallerDecision(host, blocker, reason, trampoline)
+        for (index in 0 until hostIndex) {
+            val frame = trace[index]
             if (frame.className in verifiedChainClasses) { seenFramework = true; continue }
-            // Our own capture frames and known library wrappers do not locate the actual Chain boundary.
+            // Capture/library wrappers are transparent, but do NOT prove framework ownership.
             if (bridgePrefixes.any { frame.className.startsWith(it) }) continue
-            val verdict = frameworkFrames?.classify(frame.className)
-            if (verdict == P0FrameworkFrames.Verdict.OWNED) { seenFramework = true; continue }
-            // Narrow experimental allowance for the observed getter marker, NOT all negative lines.
-            // -1 may simply mean stripped source information; -4 alone does not prove ART ownership.
-            if (frame.lineNumber == -4 && frame.methodName == "getValue") {
-                if (seenFramework) return result(frame, "runtime_frame_after_framework")
-                runtimeSkipped++
+            if (isGetterMarker(frame)) {
+                if (markers != 1) return result(frame, "multiple_getter_trampolines")
+                if (!seenFramework) return result(frame, "runtime_without_verified_framework")
+                if (index != hostIndex - 1) return result(frame, "runtime_frame_not_adjacent_to_host")
+                // Observed framework trampoline signature. Never infer ownership from -4 alone.
+                if (frame.fileName != "Dobby") return result(frame, "runtime_frame_marker_mismatch")
+                trampoline = frame
                 continue
             }
-            return result(frame, verdict?.reason ?: "unverified_bridge")
+            val verdict = frameworkFrames?.classify(frame.className)
+            if (verdict != P0FrameworkFrames.Verdict.OWNED)
+                return result(frame, verdict?.reason ?: "unverified_bridge")
+            seenFramework = true
         }
-        if (runtimeSkipped > 0 && !seenFramework) return result(host, "runtime_without_verified_framework")
         return result(null, "none")
     }
+
+    private fun traceToken(value: String) = value.take(160).replace(Regex("[^A-Za-z0-9_.$/<>-]"), "_")
+    fun frameSummary(frame: StackTraceElement?): String = frame?.let {
+        "${traceToken(it.className)}.${traceToken(it.methodName)}:${it.lineNumber}:${traceToken(it.fileName ?: "unknown")}"
+    } ?: "none"
 
     /** Diagnostic only: bounded stack order including file markers, never notification content. */
     fun callerTrace(trace: Array<StackTraceElement>, limit: Int = 24): String {
         require(limit > 0)
         val hostIndex = trace.indexOfFirst { it.className.startsWith("com.android.systemui.") || it.className.startsWith("com.miui.") }
         val end = if (hostIndex < 0) trace.size else hostIndex + 1
-        fun token(value: String) = value.take(160).replace(Regex("[^A-Za-z0-9_.$/<>-]"), "_")
         val frames = mutableListOf<String>()
         var chars = 0
         for (index in 0 until end.coerceAtMost(limit)) {
             val frame = trace[index]
-            val item = "$index:${token(frame.className)}.${token(frame.methodName)}:${frame.lineNumber}:${token(frame.fileName ?: "unknown")}"
+            val item = "$index:${frameSummary(frame)}"
             if (chars + item.length + 1 > 2400) break // Leave room for common fields below logcat's line limit.
             frames += item
             chars += item.length + 1

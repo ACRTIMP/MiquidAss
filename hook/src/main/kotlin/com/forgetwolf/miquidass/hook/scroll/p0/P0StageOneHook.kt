@@ -65,7 +65,7 @@ internal class P0StageOneHook(
         var bridgeFilteredCount = 0
         var frameworkFrames: P0FrameworkFrames? = null
         var callerDecisionReason = "unobserved"
-        var leadingRuntimeSkipped = 0
+        var getterTrampolineFrame: StackTraceElement? = null
         val callerSamples = mutableListOf<String>()
         var guardBusy = false
         var guardReentryCount = 0
@@ -303,7 +303,7 @@ internal class P0StageOneHook(
                             frame.selectedHostFrame = selectedHost
                             frame.callerSampleReceiverMatched = matched
                             frame.callerDecisionReason = decision.reason
-                            frame.leadingRuntimeSkipped = decision.leadingRuntimeSkipped
+                            frame.getterTrampolineFrame = decision.getterTrampolineFrame
                         }
                         // Capture at most one accepted + one rejected TARGET read per session.
                         // Formatting is buffered; Log is only emitted after SSA, never in getValue.
@@ -311,7 +311,8 @@ internal class P0StageOneHook(
                         if (captureCaller) {
                             if (direct) frame.state.capturedAcceptedCaller = true else frame.state.capturedRejectedCaller = true
                             frame.callerSamples += "receiverMatched=true direct=$direct callerDecisionReason=${decision.reason} " +
-                                "leadingRuntimeSkipped=${decision.leadingRuntimeSkipped} " + P0ReadPolicy.callerTrace(trace)
+                                "leadingRuntimeSkipped=0 getterTrampolineSkipped=${decision.getterTrampolineSkipped} " +
+                                "getterTrampolineFrame=${P0ReadPolicy.frameSummary(decision.getterTrampolineFrame)} " + P0ReadPolicy.callerTrace(trace)
                         }
                         if (raw != candidate) frame.bridgeFilteredCount++
                         if (direct) {
@@ -361,7 +362,7 @@ internal class P0StageOneHook(
                 }
             }
         }?.let { handles ->
-            engine.log("p0 stage=1 diagRevision=6 enabledComponents=A installed=true F=reserved W=reserved callerGuard=leading_getter_marker_then_verified_framework_then_host deviceVerification=pending")
+            engine.log("p0 stage=1 diagRevision=7 enabledComponents=A installed=true F=reserved W=reserved callerGuard=verified_framework_then_adjacent_getter_trampoline_then_host deviceVerification=pending")
             AutoCloseable { handles.close(); reads.remove(); ssaParents.remove(); budgets.remove(); frameworkCaches.remove(); owners.clear(); keyIds.clear() }
         }
     }
@@ -414,10 +415,11 @@ internal class P0StageOneHook(
             "ssaCallerCount=${f.ssaCallerCount} ssaCallerServed=${f.ssaCallerServed} mismatchedSsaCallerCount=${f.mismatchedSsaCallers} " +
             "receiverMismatchChecks=${f.mismatchChecks} receiverMismatchCheckLimit=8 " +
             "expectedReceiverId=${System.identityHashCode(f.delegate)} firstSsaReceiverId=${f.firstSsaReceiverId ?: "unknown"} " +
-            "callerPolicy=leading_getter_marker_then_verified_framework_then_host actualChainClass=${f.actualChainClass ?: "unknown"} " +
+            "callerPolicy=verified_framework_then_adjacent_getter_trampoline_then_host actualChainClass=${f.actualChainClass ?: "unknown"} " +
             "verifiedChainClasses=${f.verifiedChainClasses.sorted().joinToString(",").ifEmpty { "unknown" }} " +
             "rawCallerFrame=$rawCaller selectedHostFrame=$selectedHost callerSampleReceiverMatched=${f.callerSampleReceiverMatched} bridgeFilteredCount=${f.bridgeFilteredCount} " +
-            "callerDecisionReason=${f.callerDecisionReason} leadingRuntimeSkipped=${f.leadingRuntimeSkipped} frameworkLoaderId=${f.frameworkFrames?.loader?.let(System::identityHashCode) ?: "unknown"} " +
+            "callerDecisionReason=${f.callerDecisionReason} leadingRuntimeSkipped=0 getterTrampolineSkipped=${f.getterTrampolineFrame != null} " +
+            "getterTrampolineFrame=${P0ReadPolicy.frameSummary(f.getterTrampolineFrame)} frameworkLoaderId=${f.frameworkFrames?.loader?.let(System::identityHashCode) ?: "unknown"} " +
             "hostLoaderId=${f.frameworkFrames?.hostLoader?.let(System::identityHashCode) ?: "unknown"} moduleLoaderId=${f.frameworkFrames?.moduleLoader?.let(System::identityHashCode) ?: "unknown"} " +
             "frameworkLoaderIsolated=${f.frameworkFrames?.isolated ?: "unknown"} frameworkCacheSize=${f.frameworkFrames?.cacheSize ?: "unknown"} " +
             "frameworkResolveAttempts=${f.frameworkFrames?.resolutionAttempts ?: "unknown"} frameworkCacheHits=${f.frameworkFrames?.cacheHits ?: "unknown"} " +

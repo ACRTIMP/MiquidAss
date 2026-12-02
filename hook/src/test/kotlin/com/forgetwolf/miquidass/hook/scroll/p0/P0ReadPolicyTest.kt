@@ -111,37 +111,58 @@ class P0ReadPolicyTest {
     private fun decide(vararg frames: StackTraceElement) =
         P0ReadPolicy.callerDecision(arrayOf(*frames), setOf("verified.Chain"), null)
 
-    @Test fun leadingGetterMarkerRequiresARealVerifiedFrameworkBoundary() {
-        val decision = decide(marker(), chainFrame, ssaFrame)
-        assertTrue(decision.direct)
-        assertEquals(1, decision.leadingRuntimeSkipped)
-        assertEquals("runtime_without_verified_framework", decide(marker(), ssaFrame).reason)
-    }
-    @Test fun getterMarkerAfterChainStaysRejectedAndTraceShowsItsOrder() {
+    @Test fun adjacentGetterTrampolineAfterVerifiedChainIsAcceptedWithEvidence() {
         val trace = arrayOf(chainFrame, marker(), ssaFrame)
         val decision = decide(*trace)
-        assertFalse(decision.direct)
-        assertEquals("runtime_frame_after_framework", decision.reason)
-        assertEquals(0, decision.leadingRuntimeSkipped)
-        val diagnostic = P0ReadPolicy.callerTrace(trace)
-        assertTrue(diagnostic.contains("0:verified.Chain.b:1:host|1:unresolved.runtime.Getter.getValue:-4:Dobby|2:"))
+        assertTrue(decision.direct)
+        assertEquals("none", decision.reason)
+        assertTrue(decision.getterTrampolineSkipped)
+        assertSame(trace[1], decision.getterTrampolineFrame)
+        assertEquals("unresolved.runtime.Getter.getValue:-4:Dobby", P0ReadPolicy.frameSummary(decision.getterTrampolineFrame))
+        assertTrue(P0ReadPolicy.callerTrace(trace).contains("0:verified.Chain.b:1:host|1:unresolved.runtime.Getter.getValue:-4:Dobby|2:"))
+    }
+    @Test fun leadingMarkerIsNoLongerAllowedEvenWithALaterVerifiedChain() {
+        assertEquals("runtime_without_verified_framework", decide(marker(), chainFrame, ssaFrame).reason)
+        assertEquals("runtime_without_verified_framework", decide(marker(), ssaFrame).reason)
+    }
+    @Test fun knownPrefixesAloneCannotProveFrameworkOwnership() {
+        val wrappers = arrayOf(frame("java.lang.Thread", "getStackTrace"),
+            frame("com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook", "invoke"),
+            frame("kotlinx.coroutines.flow.StateFlowImpl", "getValue"))
+        assertEquals("runtime_without_verified_framework", decide(*wrappers, marker(), ssaFrame).reason)
+        assertTrue(decide(*wrappers, chainFrame, marker(), ssaFrame).direct)
     }
     @Test fun unknownSourceNativeAndOtherNegativeLinesAreNotBlanketExemptions() {
         listOf(-1, -2, -3, -5, 0, 1).forEach { line ->
-            assertFalse("line=$line", decide(marker(line = line), chainFrame, ssaFrame).direct)
+            assertFalse("line=$line", decide(chainFrame, marker(line = line), ssaFrame).direct)
         }
-        assertFalse(decide(marker(method = "callback"), chainFrame, ssaFrame).direct)
+        assertFalse(decide(chainFrame, marker(method = "callback"), ssaFrame).direct)
     }
-    @Test fun leadingMarkerCannotConcealJavaOrHostSubscribersOrMissingHost() {
-        assertFalse(decide(marker(), frame("other.module.Callback", "read"), chainFrame, ssaFrame).direct)
-        assertFalse(decide(marker(), chainFrame, frame("com.miui.Repository", "emit"), ssaFrame).direct)
-        assertFalse(decide(marker(), chainFrame).direct)
-        assertFalse(decide(marker(), chainFrame, frame(P0ReadPolicy.SSA, "updateViewWithShelf"), ssaFrame).direct)
+    @Test fun trampolineRequiresDobbyMarkerAsOneOfSeveralConditions() {
+        listOf(null, "Unknown", "Dobby.java", "dobby").forEach { file ->
+            val decision = decide(chainFrame, StackTraceElement("unknown.Getter", "getValue", file, -4), ssaFrame)
+            assertFalse(decision.direct)
+            assertFalse(decision.getterTrampolineSkipped)
+            assertEquals("runtime_frame_marker_mismatch", decision.reason)
+        }
+        assertFalse(decide(marker(), ssaFrame).direct) // Dobby alone is insufficient.
     }
-    @Test fun captureWrappersDoNotCloseTheLeadingBoundary() {
-        assertTrue(decide(frame("java.lang.Thread", "getStackTrace"),
-            frame("com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook", "invoke"),
-            marker(), chainFrame, ssaFrame).direct)
+    @Test fun adjacencyIsPhysicalEvenForOtherwiseTransparentWrappers() {
+        listOf(frame("unknown.Java", "read"), frame("kotlin.Wrapper", "invoke"), chainFrame).forEach { gap ->
+            assertEquals("runtime_frame_not_adjacent_to_host", decide(chainFrame, marker(), gap, ssaFrame).reason)
+        }
+    }
+    @Test fun multipleMarkersRejectBeforeAcceptingTheAdjacentOne() {
+        val decision = decide(chainFrame, marker(), marker(), ssaFrame)
+        assertFalse(decision.direct)
+        assertFalse(decision.getterTrampolineSkipped)
+        assertEquals("multiple_getter_trampolines", decision.reason)
+    }
+    @Test fun unknownOrNestedCallbacksAndMissingHostsStayRejected() {
+        assertFalse(decide(chainFrame, frame("other.module.Callback", "read"), marker(), ssaFrame).direct)
+        assertEquals("nested_host_caller", decide(chainFrame, marker(), frame("com.miui.Repository", "emit"), ssaFrame).reason)
+        assertEquals("nested_host_caller", decide(chainFrame, marker(), frame(P0ReadPolicy.SSA, "updateViewWithShelf"), ssaFrame).reason)
+        assertEquals("missing_host_frame", decide(chainFrame, marker()).reason)
     }
     @Test fun traceIsBoundedStopsAtFirstHostAndSanitizesTokens() {
         val trace = arrayOf(frame("other.bad name", "call with spaces"), chainFrame, ssaFrame, frame("after.Host", "unused"))
