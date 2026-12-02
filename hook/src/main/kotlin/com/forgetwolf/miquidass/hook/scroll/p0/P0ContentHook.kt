@@ -20,6 +20,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     private val states = WeakHashMap<ViewGroup, State>()
     private var nextUpdate = 0L
     private var nextProbe = 0L
+    private var guardWrites = 0
+    private var guardAnimEnds = 0
+    private val guardBusy = ThreadLocal<Boolean>()
     private class State(val token: Any) {
         val recovery = P0ContentRecovery()
         var probeSamples = 0
@@ -93,6 +96,29 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         host.invoke(stack, "shouldSkipHeightUpdate") == true -> "skip"
         host.int(stack, "mMaxDisplayedNotifications") == -1 -> "viewport"
         else -> "intrinsic"
+    }
+    /**
+     * Keyguard idle guard. Host notifTop = f - scrollY + overScrollAmount, so a negative
+     * ownScrollY left behind by an over-fling keeps re-positioning the stack lower.
+     * Only replace at rest; active drags keep their rubber-band values.
+     */
+    private fun scrollGuardEligible(stack: ViewGroup, requireFinished: Boolean = true): Boolean = try {
+        if (states[stack] == null || stack.height <= 0) false
+        else {
+            val ambient = host.ambient(stack)
+            host.int(ambient, "mStatusBarState") == 1 &&
+                host.access.field(stack, "mIsBeingDragged") != true &&
+                (!requireFinished || host.access.call(host.access.field(stack, "mScroller"), "isFinished") == true)
+        }
+    } catch (_: Exception) { false } catch (_: LinkageError) { false }
+
+    private fun logScrollGuard(kind: String, stack: ViewGroup, value: Int) {
+        val count = if (kind == "write") ++guardWrites else ++guardAnimEnds
+        if (count > 6) return
+        safe {
+            engine.log("p0 scrollguard kind=$kind value=$value own=${host.int(stack, "mOwnScrollY")} " +
+                "range=${host.invoke(stack, "getScrollRange")} dragged=${host.access.field(stack, "mIsBeingDragged")}")
+        }
     }
     /** Caller validation is functional on EVERY actual read, independently of diagnostic quota. */
     private fun serveWindow(chain: XposedInterface.Chain, p: Probe, original: Any?): Any? {
@@ -332,11 +358,49 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             .getDeclaredMethod("onContentHeightUpdated", intType)
         val scroll = host.nssl.getDeclaredMethod("setOwnScrollY", Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, intType)
+        val animating = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl")
+            .getDeclaredMethod("setIsAnimatingScroll", Boolean::class.javaPrimitiveType)
+        val setScroll = host.nssl.getDeclaredMethod("setOwnScrollY", intType).apply { isAccessible = true }
+        val clearTopOverScroll = host.nssl.getDeclaredMethod("setOverScrollAmount", floatType,
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
         return engine.transaction("p0.stage$stage") {
             observe(scroll, "scroll-geometry") { chain, phase ->
                 if (phase == "after" && mainThread()) safe {
                     val stack = chain.thisObject as ViewGroup
                     if (states[stack]?.recovery?.dirty == true) geometry.schedule(stack, updates.get()?.takeIf { it.stack === stack }?.id, "scroll_event")
+                }
+            }
+            replace(scroll, "negative-scroll-guard") { chain ->
+                val stack = chain.thisObject as? ViewGroup ?: return@replace null
+                val value = (chain.getArg(3) as Number).toInt()
+                if (value >= 0 || !mainThread() || !scrollGuardEligible(stack) || guardBusy.get() == true) null else {
+                    logScrollGuard("write", stack, value)
+                    guardBusy.set(true)
+                    try {
+                        val result = chain.proceed(arrayOf(chain.getArg(0), chain.getArg(1), chain.getArg(2), 0))
+                        safe {
+                            val amount = (host.access.field(host.ambient(stack), "mOverScrollTopAmount") as Number).toFloat()
+                            if (amount > 0f) clearTopOverScroll.invoke(stack, 0f, true, false)
+                        }
+                        BaseHook.Replacement(result)
+                    } finally { guardBusy.set(false) }
+                }
+            }
+            observe(animating, "scroll-anim-end") { chain, phase ->
+                if (phase == "after" && chain.getArg(0) == false && mainThread() && guardBusy.get() != true) safe {
+                    val injector = chain.thisObject
+                    val stack = host.access.nullableField(injector, "layout") as? ViewGroup ?: return@safe
+                    if (!scrollGuardEligible(stack, requireFinished = false)) return@safe
+                    val own = host.int(stack, "mOwnScrollY")
+                    guardBusy.set(true)
+                    try {
+                        if (own < 0) {
+                            logScrollGuard("anim_end", stack, own)
+                            setScroll.invoke(stack, 0)
+                        }
+                        val amount = (host.access.field(host.ambient(stack), "mOverScrollTopAmount") as Number).toFloat()
+                        if (amount > 0f) clearTopOverScroll.invoke(stack, 0f, true, false)
+                    } finally { guardBusy.set(false) }
                 }
             }
             scopedAfter(update, "content", { chain -> enterUpdate(chain.thisObject as ViewGroup) },
