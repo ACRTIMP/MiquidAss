@@ -9,6 +9,8 @@ class P0FingerprintTest {
         assertEquals(P0Fingerprint.event("p0.exit", "gateEnabled=true lastASsaCallId=12 guardNanos=100"),
             P0Fingerprint.event("p0.exit", "gateEnabled=true lastASsaCallId=13 guardNanos=250"))
         assertNotEquals(P0Fingerprint.event("p0.a", "changedTotal=0"), P0Fingerprint.event("p0.a", "changedTotal=1"))
+        assertEquals(P0Fingerprint.event("p0.a", "frameworkCacheHits=1 frameworkResolveAttempts=2"),
+            P0Fingerprint.event("p0.a", "frameworkCacheHits=200 frameworkResolveAttempts=2"))
     }
     @Test fun inactiveCounterNoiseAndWindowAnimationDoNotFillTheCapture() {
         assertEquals(P0Fingerprint.event("p0.a", "eligible=false finalCollectionSize=0 getValueCallsSeen=3 receiverMatchedCount=0"),

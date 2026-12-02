@@ -13,7 +13,7 @@ android {
         minSdk = 34
         targetSdk = 35
         versionCode = 16
-        versionName = "0.1.0-alpha16" + if (p0Stage == 0) "" else "-p0-stage$p0Stage" + if (p0Stage == 1) "-diag4" else ""
+        versionName = "0.1.0-alpha16" + if (p0Stage == 0) "" else "-p0-stage$p0Stage" + if (p0Stage == 1) "-diag5" else ""
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

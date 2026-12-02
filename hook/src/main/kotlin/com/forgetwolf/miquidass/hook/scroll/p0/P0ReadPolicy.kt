@@ -5,15 +5,32 @@ internal object P0ReadPolicy {
     const val SSA = "com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm"
     private val bridgePrefixes = listOf("java.", "android.", "dalvik.", "kotlin.", "kotlinx.",
         "io.github.libxposed.", "org.lsposed.", "de.robv.android.xposed.", "com.forgetwolf.miquidass.hook.")
+    data class CallerDecision(val host: StackTraceElement?, val blocker: StackTraceElement?, val reason: String) {
+        val direct get() = host?.className == SSA && host.methodName == "resetViewStates" && blocker == null
+    }
+
+    fun callerDecision(trace: Array<StackTraceElement>, verifiedChainClasses: Set<String>,
+                       frameworkFrames: P0FrameworkFrames?): CallerDecision {
+        val host = firstHostFrame(trace) ?: return CallerDecision(null, null, "missing_host_frame")
+        // A nested host subscriber cannot become a bridge, even if a loader could resolve it.
+        if (host.className != SSA || host.methodName != "resetViewStates")
+            return CallerDecision(host, host, "nested_host_caller")
+        for (frame in trace) {
+            if (frame === host) break
+            if (frame.className in verifiedChainClasses || bridgePrefixes.any { frame.className.startsWith(it) }) continue
+            val verdict = frameworkFrames?.classify(frame.className)
+            if (verdict != P0FrameworkFrames.Verdict.OWNED)
+                return CallerDecision(host, frame, verdict?.reason ?: "unverified_bridge")
+        }
+        return CallerDecision(host, null, "none")
+    }
 
     fun directSsaRead(trace: Array<StackTraceElement>, verifiedChainClasses: Set<String> = emptySet()): Boolean =
         directSsaFrame(trace, verifiedChainClasses) != null
 
     fun directSsaFrame(trace: Array<StackTraceElement>, verifiedChainClasses: Set<String> = emptySet()): StackTraceElement? {
-        val host = firstHostFrame(trace) ?: return null
-        // Merely finding SSA somewhere below an unknown callback is not sufficient.
-        return host.takeIf { it.className == SSA && it.methodName == "resetViewStates" &&
-            firstCallerFrame(trace, verifiedChainClasses) == it }
+        val decision = callerDecision(trace, verifiedChainClasses, null)
+        return decision.host.takeIf { decision.direct }
     }
 
     fun firstHostFrame(trace: Array<StackTraceElement>): StackTraceElement? = trace.firstOrNull {

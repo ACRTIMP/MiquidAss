@@ -27,6 +27,7 @@ internal class P0StageOneHook(
     private val ssaParents = ThreadLocal.withInitial { mutableListOf<Frame?>() }
     private val budgets = ThreadLocal<Budget?>()
     private val keyIds = mutableMapOf<String, Int>()
+    private val frameworkCaches = ThreadLocal.withInitial { IdentityHashMap<ClassLoader?, P0FrameworkFrames>() }
 
     private class State(val id: Long, val token: Any, val stack: ViewGroup) {
         val gate = P0Gate()
@@ -60,6 +61,10 @@ internal class P0StageOneHook(
         var selectedHostFrame: StackTraceElement? = null
         var callerSampleReceiverMatched = false
         var bridgeFilteredCount = 0
+        var frameworkFrames: P0FrameworkFrames? = null
+        var callerDecisionReason = "unobserved"
+        var guardBusy = false
+        var guardReentryCount = 0
         var served = 0
         var rejectedCallers = 0
         var firstA: Int? = null
@@ -265,34 +270,46 @@ internal class P0StageOneHook(
                     frame.callsSeen++
                     val matched = chain.thisObject === frame.delegate
                     if (matched) { frame.receiverMatched = true; frame.receiverMatchedCount++ }
+                    if (frame.guardBusy) { frame.guardReentryCount++; return@after original }
                     // Sample at most 8 non-target callers per eligible SSA. Target reads still
                     // require their direct-caller guard; non-target reads are never replaced.
                     val sampleMismatch = !matched && frame.serving && frame.eligible && frame.mismatchChecks < 8
                     if (sampleMismatch) frame.mismatchChecks++
                     if (!frame.serving || (!matched && !sampleMismatch)) return@after original
                     val start = System.nanoTime()
+                    frame.guardBusy = true
                     try {
                         val chainClass = chain.javaClass
-                        if (frame.actualChainClass != chainClass.name) {
+                        if (frame.actualChainClass != chainClass.name || frame.frameworkFrames?.loader !== chainClass.classLoader) {
                             frame.actualChainClass = chainClass.name
                             frame.verifiedChainClasses = P0ReadPolicy.chainHierarchy(chainClass)
+                            val frameworkLoader = chainClass.classLoader
+                            frame.frameworkFrames = requireNotNull(frameworkCaches.get()).getOrPut(frameworkLoader) {
+                                P0FrameworkFrames(frameworkLoader, ssa.classLoader, this@P0StageOneHook.javaClass.classLoader)
+                            }
                         }
                         val trace = Thread.currentThread().stackTrace
                         val raw = P0ReadPolicy.firstCallerFrame(trace)
-                        val candidate = P0ReadPolicy.firstCallerFrame(trace, frame.verifiedChainClasses)
-                        val selectedHost = P0ReadPolicy.firstHostFrame(trace)
-                        val direct = P0ReadPolicy.directSsaFrame(trace, frame.verifiedChainClasses) != null
+                        val decision = P0ReadPolicy.callerDecision(trace, frame.verifiedChainClasses, frame.frameworkFrames)
+                        val candidate = decision.blocker ?: decision.host
+                        val selectedHost = decision.host
+                        val direct = decision.direct
                         if (matched || frame.rawCallerFrame == null) {
                             frame.rawCallerFrame = raw
                             frame.selectedHostFrame = selectedHost
                             frame.callerSampleReceiverMatched = matched
+                            frame.callerDecisionReason = decision.reason
                         }
                         if (raw != candidate) frame.bridgeFilteredCount++
                         if (direct) {
                             frame.ssaCallerCount++
                             frame.firstSsaReceiverId = frame.firstSsaReceiverId ?: System.identityHashCode(chain.thisObject)
                         }
-                        if (!matched) {
+                        // A custom loader may execute callbacks while resolving (without class
+                        // initialization). Respect a gate/context invalidated by such reentry.
+                        if (!frame.serving || !frame.state.gate.enabled) {
+                            original
+                        } else if (!matched) {
                             if (direct) frame.mismatchedSsaCallers++
                             if (frame.rejectedReason == null) { frame.rejectedFrame = candidate; frame.rejectedReason = "receiver" }
                             original
@@ -327,12 +344,12 @@ internal class P0StageOneHook(
                         }
                     } catch (_: Exception) { frame.serving = false; frame.skip = "read_failed"; original }
                     catch (_: LinkageError) { frame.serving = false; frame.skip = "read_linkage"; original }
-                    finally { frame.readNanos += System.nanoTime() - start }
+                    finally { frame.readNanos += System.nanoTime() - start; frame.guardBusy = false }
                 }
             }
         }?.let { handles ->
-            engine.log("p0 stage=1 diagRevision=4 enabledComponents=A installed=true F=reserved W=reserved callerGuard=verified_chain_then_host deviceVerification=pending")
-            AutoCloseable { handles.close(); reads.remove(); ssaParents.remove(); budgets.remove(); owners.clear(); keyIds.clear() }
+            engine.log("p0 stage=1 diagRevision=5 enabledComponents=A installed=true F=reserved W=reserved callerGuard=verified_framework_loader_then_host deviceVerification=pending")
+            AutoCloseable { handles.close(); reads.remove(); ssaParents.remove(); budgets.remove(); frameworkCaches.remove(); owners.clear(); keyIds.clear() }
         }
     }
 
@@ -383,9 +400,14 @@ internal class P0StageOneHook(
             "ssaCallerCount=${f.ssaCallerCount} ssaCallerServed=${f.ssaCallerServed} mismatchedSsaCallerCount=${f.mismatchedSsaCallers} " +
             "receiverMismatchChecks=${f.mismatchChecks} receiverMismatchCheckLimit=8 " +
             "expectedReceiverId=${System.identityHashCode(f.delegate)} firstSsaReceiverId=${f.firstSsaReceiverId ?: "unknown"} " +
-            "callerPolicy=verified_chain_then_host actualChainClass=${f.actualChainClass ?: "unknown"} " +
+            "callerPolicy=verified_framework_loader_then_host actualChainClass=${f.actualChainClass ?: "unknown"} " +
             "verifiedChainClasses=${f.verifiedChainClasses.sorted().joinToString(",").ifEmpty { "unknown" }} " +
             "rawCallerFrame=$rawCaller selectedHostFrame=$selectedHost callerSampleReceiverMatched=${f.callerSampleReceiverMatched} bridgeFilteredCount=${f.bridgeFilteredCount} " +
+            "callerDecisionReason=${f.callerDecisionReason} frameworkLoaderId=${f.frameworkFrames?.loader?.let(System::identityHashCode) ?: "unknown"} " +
+            "hostLoaderId=${f.frameworkFrames?.hostLoader?.let(System::identityHashCode) ?: "unknown"} moduleLoaderId=${f.frameworkFrames?.moduleLoader?.let(System::identityHashCode) ?: "unknown"} " +
+            "frameworkLoaderIsolated=${f.frameworkFrames?.isolated ?: "unknown"} frameworkCacheSize=${f.frameworkFrames?.cacheSize ?: "unknown"} " +
+            "frameworkResolveAttempts=${f.frameworkFrames?.resolutionAttempts ?: "unknown"} frameworkCacheHits=${f.frameworkFrames?.cacheHits ?: "unknown"} " +
+            "verifiedFrameworkFrames=${f.frameworkFrames?.ownedNames()?.sorted()?.joinToString(",")?.ifEmpty { "none" } ?: "unknown"} guardReentryCount=${f.guardReentryCount} " +
             "rejectedHostFrame=$rejected rejectedReason=${f.rejectedReason ?: "none"} servedCount=${f.served} missCount=${s.misses.count} missLimit=3 " +
             "skipReason=${if (!s.gate.enabled) s.gate.reason else f.skip} vCount=${f.v} aValue=${f.lastA ?: "unknown"} " +
             "firstA=${f.firstA ?: "unknown"} finalCollectionSize=${actual.size} takeSize=${if (f.served > 0) actual.size else "unknown"} takeSizeSource=derived " +
