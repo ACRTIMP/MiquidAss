@@ -16,6 +16,10 @@ import android.view.View
 /** HyperOS 3 retained implementation + HyperOS 4 call-site adapters. See docs/hyper3-port.md. */
 class Hyper3PlacementHook(private val engine: BaseHook) {
     private val access = HostAccess()
+    data class P0Scope(val session: Any, val eligible: Boolean)
+    private var p0Scope: (Any) -> P0Scope? = { null }
+    /** Read-only view of the existing owner and geometry; never creates a placement session. */
+    fun p0Scope(stack: Any): P0Scope? = p0Scope.invoke(stack)
 
     fun install(loader: ClassLoader): AutoCloseable? {
         val factory = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel\$\$ExternalSyntheticLambda0")
@@ -117,6 +121,9 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 catch (error: LinkageError) { current.fail(error); null }
             }
         }
+        p0Scope = { stack -> lookup(stack)?.let { current ->
+            P0Scope(current, current.ready && geometry.snapshot(current.owner)?.ordinaryKeyguard == true)
+        } }
         val layoutType = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
         val rows = H3RowRestoration(loader)
         val countParent = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$bind\$2\$2")
@@ -252,6 +259,7 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             // above supply their existing geometry inputs; do not replace their lifecycle.
         }
         return installed?.let { handles -> AutoCloseable {
+            p0Scope = { null }
             handles.close()
             synchronized(owners) { owners.values.toSet().forEach { it.bounds.invalidate() }; owners.clear() }
             countOwners.remove()

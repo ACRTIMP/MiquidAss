@@ -1,0 +1,66 @@
+name: P0 stage experiment
+on:
+  push:
+    branches: ['codex/p0-stage1']
+    paths-ignore: ['docs/**', '**/*.md']
+  workflow_dispatch:
+    inputs:
+      p0Stage:
+        description: 'Diagnostic stage (2/3 reserved, not implemented yet)'
+        required: true
+        type: choice
+        default: '1'
+        options: ['1', '2', '3']
+permissions:
+  contents: read
+concurrency:
+  group: p0-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  stage1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      P0_STAGE: ${{ inputs.p0Stage || '1' }}
+    steps:
+      - name: Reject unimplemented stages
+        run: |
+          if [ "$P0_STAGE" != 1 ]; then
+            echo 'Stages 2/3 are reserved. This revision only implements stage1; no artifact will be built.'
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            25
+      - name: Install compile SDK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify and build stage1
+        run: |
+          set -o pipefail
+          python3 tools/check_architecture.py
+          bash ./gradlew -Pp0Stage="$P0_STAGE" :core:test :hook:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace 2>&1 | tee p0-build.log
+          python3 tools/check_apk.py app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/MiquidAss-p0-stage1.apk
+      - name: Upload stage1 APK directly
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/MiquidAss-p0-stage1.apk
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: P0-stage1-verification
+          path: |
+            p0-build.log
+            hook/build/reports/tests/
+            core/build/reports/tests/
+            app/build/reports/lint-results-debug.*

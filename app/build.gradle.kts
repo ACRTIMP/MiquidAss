@@ -2,6 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+val p0Stage = providers.gradleProperty("p0Stage").orElse("0").get().toInt().also {
+    require(it in 0..3) { "p0Stage must be 0, 1, 2 or 3" }
+}
 android {
     namespace = "com.forgetwolf.miquidass"
     compileSdk = 37
@@ -10,7 +13,7 @@ android {
         minSdk = 34
         targetSdk = 35
         versionCode = 16
-        versionName = "0.1.0-alpha16"
+        versionName = "0.1.0-alpha16" + if (p0Stage == 0) "" else "-p0-stage$p0Stage"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
