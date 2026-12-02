@@ -8,11 +8,12 @@ import io.github.libxposed.api.XposedInterface
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
-/** Stage2 experiment: A is installed separately and unchanged; only F returns a new value. */
-internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0StageOneHook) {
+/** Shared content experiment: stage2 A+F/probe; stage3 A+F with scoped original-V windows. */
+internal class P0ContentHook(private val engine: BaseHook, private val a: P0StageOneHook, private val stage: Int = 2) {
     private lateinit var host: P0ContentHost
     private lateinit var geometry: P0ContentGeometry
-    private val diag = P0Diagnostics(2)
+    private val diag = P0Diagnostics(stage)
+    private val windowEnabled = stage == 3
     private val updates = ThreadLocal<Update?>()
     private val probes = ThreadLocal<Probe?>()
     private val frameworkCaches = ThreadLocal.withInitial { IdentityHashMap<ClassLoader?, P0FrameworkFrames>() }
@@ -22,6 +23,8 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
     private class State(val token: Any) {
         val recovery = P0ContentRecovery()
         var probeSamples = 0
+        var capability = false
+        var budget: P0WindowBudget? = null
     }
     private class Update(val stack: ViewGroup, val parent: Update?, val id: Long) {
         var readiness: P0StageOneHook.ContentReadiness? = null
@@ -34,6 +37,9 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
         var computeDepth = 0; var collecting = false; var consumed = false; var applied = false
         var originalV: Float? = null; var originalIntrinsic: Float? = null; var expectedContent: Int? = null
         var scrim: Int? = null; var fHeight: Float? = null
+        var wReads = 0; var wApplied = 0; var wMiss = false
+        var windowBudget: P0WindowBudget? = null
+        var windowFraction: Float? = null
         var collectionSame: Boolean? = null; var inputsSame: Boolean? = null
         var sequenceCount: Int? = null; var sequenceComplete: Boolean? = null
         var lastItem: P0ContentPolicy.HeightItem? = null; var saveSpace: Boolean? = null
@@ -51,6 +57,9 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
         var captureCaller = false
         var candidate: Float? = null; var entryBranch = "unknown"
         var before = "unknown"
+        var applied = false; var miss = "none"; var source = "none"
+        var budgetUpdate: Long? = null
+        var windowVerified: Boolean? = null
     }
     private fun mainThread() = Looper.myLooper() === Looper.getMainLooper()
     private fun safe(block: () -> Unit) { try { block() } catch (_: Exception) { } catch (_: LinkageError) { } }
@@ -70,7 +79,7 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
     }
     private fun record(f: Update, event: String, detail: String, force: Boolean = false) {
         val l = link(f) ?: return
-        diag.record(event, l, "wProbeOnly=true wApplied=false $detail", force)
+        diag.record(event, l, "wProbeOnly=${!windowEnabled} ${if (!windowEnabled) "wApplied=false " else ""}$detail", force)
     }
     private fun caller(chain: XposedInterface.Chain, method: String, hooked: String): Pair<P0ContentCaller.Decision, Array<StackTraceElement>> {
         val type = chain.javaClass
@@ -78,6 +87,82 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
         val frames = requireNotNull(frameworkCaches.get()).getOrPut(loader) { P0FrameworkFrames(loader, host.nssl.classLoader, javaClass.classLoader) }
         val trace = Thread.currentThread().stackTrace
         return P0ContentCaller.check(trace, P0ReadPolicy.chainHierarchy(type), frames, method, hooked) to trace
+    }
+    private fun branch(stack: ViewGroup): String = when {
+        host.number(stack, "getQsExpansionFraction") > 0f -> "qs"
+        host.invoke(stack, "shouldSkipHeightUpdate") == true -> "skip"
+        host.int(stack, "mMaxDisplayedNotifications") == -1 -> "viewport"
+        else -> "intrinsic"
+    }
+    /** Caller validation is functional on EVERY actual read, independently of diagnostic quota. */
+    private fun serveWindow(chain: XposedInterface.Chain, p: Probe, original: Any?): Any? {
+        val s = states[p.stack]
+        val f = p.update
+        fun miss(reason: String): Any? {
+            p.miss = reason
+            s?.capability = false
+            if (f?.applied == true || (f == null && s?.recovery?.dirty == true)) {
+                f?.wMiss = true
+                s?.budget = null
+                s?.recovery?.invalidate(reason)
+            }
+            return original
+        }
+        try {
+            val (decision, trace) = caller(chain, "updateStackEndHeightAndStackHeight", "getIntrinsicContentHeight")
+            p.callerVerified = decision.direct; p.callerReason = decision.reason
+            if (p.captureCaller && p.trace == null) {
+                p.trace = trace; p.chainType = chain.javaClass
+                s?.let { it.probeSamples++ }
+            }
+            if (!decision.direct) return miss("W_caller_unverified")
+            p.directReads++
+            val r = ready(p.stack)
+            if (s == null || r == null || r.readiness == "unready" || r.token !== s.token) return miss("W_scope_unready")
+            if (branch(p.stack) != "intrinsic" || p.parent != null) return miss("W_branch_or_reentry")
+            // Bootstrap in a V-only pass; never requires F to have been served first.
+            s.capability = true
+            if (f != null && !f.applied) { p.miss = "F_not_applied"; return original }
+            if (f == null && !s.recovery.dirty) { p.miss = "F_not_applied"; return original }
+            if (f?.invalidated == true || (f != null && f.readiness?.token !== r.token)) return miss("W_update_invalid")
+            val budget = (if (f != null) f.windowBudget else s.budget) ?: return miss("W_budget_missing")
+            f?.let { it.wReads++ }
+            val real = (original as? Number)?.toFloat() ?: return miss("W_invalid_getter")
+            // Also proves the NSSL body has written this round's F before W is served.
+            if (!budget.canServe(host.snapshot(p.stack), real, true, s.recovery.pending)) return miss("W_inputs_or_phase_changed")
+            p.candidate = budget.intrinsic; p.budgetUpdate = budget.updateId
+            p.source = if (f != null) "direct_round_original_v" else "committed_original_v"
+            p.applied = true; f?.let { it.wApplied++ }
+            return budget.intrinsic
+        } catch (_: Exception) { return miss("W_evaluation_failed") }
+        catch (_: LinkageError) { return miss("W_evaluation_failed") }
+    }
+    private fun finishWindow(p: Probe, completed: Boolean) {
+        val s = states[p.stack]
+        fun invalidate(reason: String) {
+            if (p.miss == "none" || p.miss == "F_not_applied") p.miss = reason
+            s?.budget = null; s?.capability = false
+            s?.recovery?.invalidate(reason)
+            p.update?.takeIf { it.applied }?.wMiss = true
+        }
+        try {
+            val r = ready(p.stack)
+            if (!completed || r == null || r.readiness == "unready" || r.token !== s?.token) {
+                invalidate("W_exit_unready"); return
+            }
+            if (p.applied) {
+                val target = p.candidate
+                val fraction = (p.fraction as? Number)?.toFloat()
+                val ambient = host.ambient(p.stack)
+                p.windowVerified = target != null && fraction != null &&
+                    host.access.number(ambient, "mStackEndHeight") == target &&
+                    host.access.number(ambient, "mStackHeight") == host.interpolated(p.stack, target, fraction)
+                if (p.windowVerified != true) invalidate("W_window_unverified")
+            } else if (p.update == null && s?.recovery?.dirty == true && p.entryBranch == "intrinsic") {
+                invalidate("W_not_observed")
+            }
+        } catch (_: Exception) { invalidate("W_exit_validation_failed") }
+        catch (_: LinkageError) { invalidate("W_exit_validation_failed") }
     }
     private fun enterUpdate(stack: ViewGroup): Update? {
         if (!mainThread()) return null
@@ -87,9 +172,10 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
         try {
             f.readiness = ready(stack)
             f.readiness?.let { f.state = state(stack, it) }
+            if (windowEnabled) f.state?.budget = null
             f.scrim = host.scrim(stack)
             f.before = host.contentValues(stack)
-            record(f, "p0.begin", "component=F contextKind=stage2_content_update aReadiness=${f.readiness?.readiness ?: "unready"} parentPresent=${f.parent != null}")
+            record(f, "p0.begin", "component=F contextKind=stage${stage}_content_update aReadiness=${f.readiness?.readiness ?: "unready"} parentPresent=${f.parent != null}")
             if (f.parent == null && f.readiness?.readiness != "unready" && f.readiness != null) {
                 f.collecting = true
                 try { f.snapshot = host.snapshot(stack) } finally { f.collecting = false }
@@ -129,6 +215,9 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
         val r = f.readiness
         if (r == null || r.readiness == "unready") { f.skip = "A_unready"; return original }
         if (f.state?.recovery?.pending == true) { f.skip = "recovery_round"; return original }
+        if (windowEnabled && f.state?.capability != true) { f.skip = "W_capability_pending"; return original }
+        if (windowEnabled && branch(f.stack) != "intrinsic") { f.skip = "W_branch_not_intrinsic"; return original }
+
         val initial = f.snapshot ?: run { f.skip = "snapshot_unverified"; return original }
         f.collecting = true
         try {
@@ -151,6 +240,11 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
             val choice = P0ContentPolicy.choose(v, f.fHeight, f.collectionSame == true && f.inputsSame == true, validA)
             f.skip = if (f.invalidated) "update_reentry" else if (!full.complete) "traversal_incomplete" else choice.reason
             if (full.complete && choice.applied) {
+                if (windowEnabled) {
+                    val fullIntrinsic = P0ContentPolicy.visibleIntrinsic(requireNotNull(f.scrim), requireNotNull(f.fHeight))
+                        ?: run { f.skip = "invalid_full_intrinsic"; return original }
+                    f.windowBudget = P0WindowBudget(f.id, requireNotNull(f.originalIntrinsic), fullIntrinsic, afterFull)
+                }
                 f.applied = true
                 f.state?.recovery?.applied()
                 return f.fHeight
@@ -166,6 +260,18 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
             if (f.readiness == null) f.readiness = current
             val stale = current == null || current.token !== f.readiness?.token || current.readiness == "unready"
             val s = f.state?.recovery
+            if (windowEnabled && f.applied && (f.wApplied == 0 || f.wMiss)) {
+                s?.invalidate(if (f.wMiss) "W_miss" else "W_not_observed")
+            }
+            if (windowEnabled) {
+                f.state?.budget = null
+                try { f.state?.budget = if (completed && !stale && !f.invalidated && f.applied &&
+                    !f.wMiss && f.wApplied > 0 && s?.pending != true &&
+                    f.windowBudget?.matches(host.snapshot(f.stack)) == true) f.windowBudget else null
+                } catch (_: Exception) { s?.invalidate("W_commit_unverified") }
+                catch (_: LinkageError) { s?.invalidate("W_commit_unverified") }
+                if (f.applied && f.state?.budget == null) s?.invalidate("W_commit_unverified")
+            }
             if (f.skip == "none" && !f.applied && f.direct == 0) f.skip = if (f.computes == 0) "no_compute" else "no_direct_compute"
             if (s != null && (s.dirty || s.pending) && (!completed || stale || f.invalidated || !f.applied)) {
                 s.invalidate(if (!completed) "host_throw" else if (stale) "A_or_session_unready" else f.skip)
@@ -173,7 +279,7 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
             safe {
                 val after = host.contentValues(f.stack)
                 record(f, "p0.gate", "component=F result=${if (f.applied) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${f.skip} eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
-                record(f, "p0.gate", "component=group result=partial action=none reason=stage2_w_probe_only eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
+                record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
                 record(f, "p0.content", "phase=update_exit completed=$completed fApplied=${f.applied} fFallback=${f.skip} " +
                     "aReadiness=${f.readiness?.readiness ?: "unready"} beforeSource=update_entry " +
                     "${host.render(f.before, "Before")} ${host.render(after, "After")} clampCalls=${f.clampCalls} clampObservedY=${f.clampedY ?: "unknown"} " +
@@ -201,9 +307,10 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
                         host.int(amb, "mContentHeight") == expected && f.clampCalls > 0 && f.contentNotifications > 0 && f.notifiedHeight == expected
                     // Verify host fields directly; optional W probe evidence never controls F recovery.
                     val windowOk = vIntrinsic != null && host.access.number(amb, "mStackEndHeight") == vIntrinsic &&
-                        host.access.number(amb, "mStackHeight") == vIntrinsic
+                        host.access.number(amb, "mStackHeight") == if (windowEnabled)
+                            f.windowFraction?.let { host.interpolated(f.stack, vIntrinsic, it) } else vIntrinsic
                     val restored = heightOk && windowOk
-                    record(f, "p0.rollback", "component=F fullRestore=false fRestoreObserved=$restored phase=${if (restored) "restored" else "restore_pending"} " +
+                    record(f, "p0.rollback", "component=${if (windowEnabled) "FW" else "F"} fullRestore=false fRestoreObserved=$restored windowRestoreObserved=${windowEnabled && restored} phase=${if (restored) "restored" else "restore_pending"} " +
                         "observed=$restored cause=${s.cause} recoveryRound=${f.readiness?.round ?: "unknown"} recoveryUpdateCallId=${f.id} ${host.content(f.stack)}", true)
                     s.observeHostRestore(restored)
                 }
@@ -225,7 +332,7 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
             .getDeclaredMethod("onContentHeightUpdated", intType)
         val scroll = host.nssl.getDeclaredMethod("setOwnScrollY", Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, intType)
-        return engine.transaction("p0.stage2") {
+        return engine.transaction("p0.stage$stage") {
             observe(scroll, "scroll-geometry") { chain, phase ->
                 if (phase == "after" && mainThread()) safe {
                     val stack = chain.thisObject as ViewGroup
@@ -273,21 +380,19 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
                         p.captureCaller = state != null && (state.probeSamples < 2 || (state.recovery.pending && state.probeSamples < 4))
                         // Consume the sample budget only when the getter actually produces a trace.
                         // viewport/skip stackEnd passes must not starve the intrinsic branch.
-                        p.entryBranch = when {
-                            host.number(p.stack, "getQsExpansionFraction") > 0f -> "qs"
-                            host.invoke(p.stack, "shouldSkipHeightUpdate") == true -> "skip"
-                            host.int(p.stack, "mMaxDisplayedNotifications") == -1 -> "viewport"
-                            else -> "intrinsic"
-                        }
+                        p.entryBranch = branch(p.stack)
                         val f = p.update
-                        if (f != null && !f.invalidated && f.stack === p.stack && ready(p.stack)?.let { it.token === f.readiness?.token && it.readiness != "unready" } == true && f.originalV != null && f.collectionSame == true && f.inputsSame == true)
+                        if (!windowEnabled && f != null && !f.invalidated && f.stack === p.stack && ready(p.stack)?.let { it.token === f.readiness?.token && it.readiness != "unready" } == true && f.originalV != null && f.collectionSame == true && f.inputsSame == true)
                             p.candidate = f.originalIntrinsic
                     }
                     p
                 }
             }, { _, _, original -> original }, { _, p, completed ->
-                if (p != null) try { safe {
-                    if (p.trace != null && p.chainType != null) {
+                if (p != null) try {
+                    p.update?.windowFraction = (p.fraction as? Number)?.toFloat()
+                    if (windowEnabled) finishWindow(p, completed)
+                    safe {
+                    if (!windowEnabled && p.trace != null && p.chainType != null) {
                         val type = requireNotNull(p.chainType)
                         val frames = requireNotNull(frameworkCaches.get()).getOrPut(type.classLoader) {
                             P0FrameworkFrames(type.classLoader, host.nssl.classLoader, javaClass.classLoader)
@@ -301,20 +406,21 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
                     if (r != null) diag.record("p0.stackend", P0Diagnostics.Link(r.sessionId,
                         p.update?.takeIf { it.stack === p.stack }?.readiness?.round, null,
                         generateSequence(p) { it.parent }.count(), System.identityHashCode(p.stack), p.id, p.update?.id),
-                        "wProbeOnly=true wApplied=false wProbeHit=${p.actualReads > 0} wProbeCallerVerified=${p.callerVerified} wProbeCallerReason=${p.callerReason} getterHitCount=${p.actualReads} directGetterHitCount=${p.directReads} " +
-                        "wProbeValue=${p.candidate ?: "unknown"} getterRealValue=${p.real ?: "unknown"} " +
-                        "wProbeBranch=${if (p.directReads > 0) "intrinsic" else p.entryBranch} branchObserved=${p.directReads > 0} " +
+                        "component=W wProbeOnly=${!windowEnabled} wApplied=${p.applied} wSource=${p.source} wMiss=${p.miss} budgetUpdateCallId=${p.budgetUpdate ?: "unknown"} independent=${p.update == null} wProbeHit=${p.actualReads > 0} wProbeCallerVerified=${p.callerVerified} wProbeCallerReason=${p.callerReason} getterHitCount=${p.actualReads} directGetterHitCount=${p.directReads} " +
+                        "wProbeValue=${p.candidate ?: "unknown"} getterRealValue=${p.real ?: "unknown"} windowVerified=${p.windowVerified ?: "unknown"} " +
+                        "wBranch=${if (p.directReads > 0) "intrinsic" else p.entryBranch} wProbeBranch=${if (p.directReads > 0) "intrinsic" else p.entryBranch} branchObserved=${p.directReads > 0} " +
                         "branchSource=${if (p.directReads > 0) "actual_direct_getter" else "entry_conditions"} " +
                         "wProbeCaller=${p.trace?.let { P0ReadPolicy.frameSummary(P0ReadPolicy.firstHostFrame(it)) } ?: "unknown"} " +
-                        "budgetValid=${p.candidate != null} servedSource=none candidateSource=${if (p.candidate != null) "direct_round_original_v" else "none"} " +
+                        "budgetValid=${p.candidate != null} servedSource=${if (p.applied) p.source else "none"} candidateSource=${if (windowEnabled) p.source else if (p.candidate != null) "direct_round_original_v" else "none"} wIntrinsic=${p.candidate ?: "unknown"} " +
                         "fraction=${p.fraction} completed=$completed ${host.content(p.stack)}")
                 } } finally { probes.set(p.parent) }
             })
-            after(intrinsic, "intrinsic-read-only") { chain, original ->
+            after(intrinsic, "intrinsic-window") { chain, original ->
                 val p = probes.get()
                 if (p != null && chain.thisObject === p.stack) {
                     p.actualReads++
                     if (p.actualReads == 1) p.real = original
+                    if (windowEnabled) return@after serveWindow(chain, p, original)
                     if (p.trace == null && p.captureCaller) {
                         val trace = Thread.currentThread().stackTrace
                         p.trace = trace; p.chainType = chain.javaClass // No Log, reflection or string formatting in this public getter.
@@ -322,10 +428,10 @@ internal class P0StageTwoHook(private val engine: BaseHook, private val a: P0Sta
                         states[p.stack]?.let { it.probeSamples++ }
                     }
                 }
-                original // W is NEVER applied in stage2.
+                original // Stage2 remains read-only; stage3 only transforms a verified stackEnd read.
             }
         }?.let { handles ->
-            engine.log("p0 stage=2 diagRevision=1 enabledComponents=AF wProbeOnly=true wApplied=false installed=true experiment=true")
+            engine.log("p0 stage=$stage diagRevision=1 enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
             AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); frameworkCaches.remove(); states.clear() }
         }
     }

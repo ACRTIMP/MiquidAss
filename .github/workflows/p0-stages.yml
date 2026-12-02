@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       p0Stage:
-        description: 'Diagnostic stage (3 reserved, not implemented yet)'
+        description: 'Experiment stage (1=A, 2=AF/probe, 3=AFW)'
         required: true
         type: choice
-        default: '2'
+        default: '3'
         options: ['1', '2', '3']
 permissions:
   contents: read
@@ -21,12 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      P0_STAGE: ${{ inputs.p0Stage || '2' }}
+      P0_STAGE: ${{ inputs.p0Stage || '3' }}
     steps:
-      - name: Reject unimplemented stages
+      - name: Validate selected stage
         run: |
-          if [ "$P0_STAGE" != 1 ] && [ "$P0_STAGE" != 2 ]; then
-            echo 'Stage3 is reserved. This revision only implements stage1/2; no artifact will be built.'
+          if [ "$P0_STAGE" != 1 ] && [ "$P0_STAGE" != 2 ] && [ "$P0_STAGE" != 3 ]; then
+            echo 'Select stage 1, 2, or 3.'
             exit 1
           fi
       - uses: actions/checkout@v4

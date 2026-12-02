@@ -16,6 +16,9 @@ internal class P0ContentHost(loader: ClassLoader) {
     private val min = expandable.getMethod("getMinHeight", Boolean::class.javaPrimitiveType)
     private val showable = calculator.getDeclaredMethod("isShowable", expandable, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
     private val sequence = calculator.getDeclaredMethod("computeHeightPerNotificationLimit", nssl, Float::class.javaPrimitiveType).apply { isAccessible = true }
+    private val interpolate = nssl.getDeclaredMethod("calculateInterpolatedStackHeight", Float::class.javaPrimitiveType,
+        Float::class.javaPrimitiveType).apply { isAccessible = true }
+    fun interpolated(stack: Any, end: Float, fraction: Float): Float = (interpolate.invoke(stack, end, fraction) as Number).toFloat()
     private val gap by lazy {
         loader.loadClass(P0ReadPolicy.SSA).getDeclaredMethod("getGapHeightForChild", expandable, expandable).apply { isAccessible = true }
     }

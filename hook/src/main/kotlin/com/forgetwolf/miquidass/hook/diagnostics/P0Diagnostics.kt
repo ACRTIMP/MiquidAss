@@ -8,7 +8,7 @@ import android.util.Log
 internal class P0Diagnostics(private val stage: Int) {
     private val previous = mutableMapOf<String, String>()
     private var suppressed = 0
-    private val recorder = DiagnosticRecorder(if (stage == 2) 900 else 1800) {
+    private val recorder = DiagnosticRecorder(if (stage >= 2) 900 else 1800) {
         Log.i("MiquidAssP0", if (it.startsWith("capture-limit=")) "event=diag.limit stage=$stage suppressed=$suppressed $it" else it)
     }
     data class Link(val session: Long, val round: Long?, val ssa: Long?, val depth: Int, val owner: Int, val stackEnd: Long? = null, val update: Long? = null)
@@ -27,8 +27,8 @@ internal class P0Diagnostics(private val stage: Int) {
             recorder.record(event, "t=${SystemClock.elapsedRealtime()} pid=${Process.myPid()} " +
                 "sessionId=${link.session} budgetRound=${link.round ?: "unknown"} " +
                 "ssaCallId=${link.ssa ?: "unknown"} stackEndCallId=${link.stackEnd ?: "unknown"} updateCallId=${link.update ?: "unknown"} depth=${link.depth} " +
-                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=${if (stage == 2) 1 else 7} " +
-                "enabledComponents=${if (stage == 2) "AF" else "A"} suppressed=$suppressed $detail")
+                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=${if (stage >= 2) 1 else 7} " +
+                "enabledComponents=${if (stage == 3) "AFW" else if (stage == 2) "AF" else "A"} suppressed=$suppressed $detail")
         } catch (_: Exception) { /* Observation must not change behavior. */ }
         catch (_: LinkageError) { }
     }

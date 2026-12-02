@@ -3,7 +3,7 @@ package com.forgetwolf.miquidass.hook.diagnostics
 /** Structural changes drive row selection and summary counts; Y is an observed sample only. */
 internal object P0Fingerprint {
     private val y = Regex("(^| )y=[^ ]+")
-    private val measurement = Regex("(guardNanos|lastASsaCallId|finalStackEnd|frameworkCacheHits|extraTraversalMs|recoveryUpdateCallId|recoveryRound)=[^ ]+")
+    private val measurement = Regex("(guardNanos|lastASsaCallId|finalStackEnd|frameworkCacheHits|extraTraversalMs|recoveryUpdateCallId|recoveryRound|budgetUpdateCallId)=[^ ]+")
     private val geometry = Regex("(screenBounds|globalRect)=[^ ]+")
     private val probeAnimation = Regex("(fraction|stackEnd|stackHeight)=[^ ]+")
     private val inactiveCounters = Regex("(getValueCallsSeen|receiverMatchedCount|ssaCallerCount|ssaCallerServed|mismatchedSsaCallerCount|receiverMismatchChecks)=[^ ]+")
