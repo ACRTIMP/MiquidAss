@@ -13,6 +13,8 @@ android {
         versionName = "0.1.0-alpha16"
     }
     buildFeatures { compose = true; buildConfig = true }
+    // Ship the project license texts and scope notice with standalone APK artifacts.
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("LICENSES"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildTypes {
         release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
