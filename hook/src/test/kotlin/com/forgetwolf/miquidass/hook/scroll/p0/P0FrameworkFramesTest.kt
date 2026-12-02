@@ -87,4 +87,3 @@ class P0FrameworkFramesTest {
         assertEquals(1, resolver.cacheSize)
     }
 }
-
