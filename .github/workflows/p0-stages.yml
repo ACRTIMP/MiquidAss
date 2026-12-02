@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       p0Stage:
-        description: 'Diagnostic stage (2/3 reserved, not implemented yet)'
+        description: 'Diagnostic stage (3 reserved, not implemented yet)'
         required: true
         type: choice
-        default: '1'
+        default: '2'
         options: ['1', '2', '3']
 permissions:
   contents: read
@@ -17,16 +17,16 @@ concurrency:
   group: p0-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  stage1:
+  experiment:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      P0_STAGE: ${{ inputs.p0Stage || '1' }}
+      P0_STAGE: ${{ inputs.p0Stage || '2' }}
     steps:
       - name: Reject unimplemented stages
         run: |
-          if [ "$P0_STAGE" != 1 ]; then
-            echo 'Stages 2/3 are reserved. This revision only implements stage1; no artifact will be built.'
+          if [ "$P0_STAGE" != 1 ] && [ "$P0_STAGE" != 2 ]; then
+            echo 'Stage3 is reserved. This revision only implements stage1/2; no artifact will be built.'
             exit 1
           fi
       - uses: actions/checkout@v4
@@ -41,24 +41,24 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify and build stage1
+      - name: Verify and build selected stage
         run: |
           set -o pipefail
           python3 tools/check_architecture.py
           bash ./gradlew -Pp0Stage="$P0_STAGE" :core:test :hook:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace 2>&1 | tee p0-build.log
           python3 tools/check_apk.py app/build/outputs/apk/debug/app-debug.apk
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/MiquidAss-p0-stage1.apk
-      - name: Upload stage1 APK directly
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/MiquidAss-p0-stage${{ env.P0_STAGE }}.apk
+      - name: Upload experiment APK directly
         uses: actions/upload-artifact@v7
         with:
-          path: artifacts/MiquidAss-p0-stage1.apk
+          path: artifacts/MiquidAss-p0-stage${{ env.P0_STAGE }}.apk
           archive: false
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: P0-stage1-verification
+          name: P0-stage${{ env.P0_STAGE }}-verification
           path: |
             p0-build.log
             hook/build/reports/tests/

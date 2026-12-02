@@ -14,6 +14,7 @@ import com.forgetwolf.miquidass.hook.diagnostics.WallpaperDiag
 import com.forgetwolf.miquidass.hook.cards.Hyper3NativeCardHook
 import com.forgetwolf.miquidass.hook.scroll.KeyguardScrollHook
 import com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook
+import com.forgetwolf.miquidass.hook.scroll.p0.P0StageTwoHook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
@@ -40,19 +41,30 @@ class ModuleEntry : XposedModule() {
             val snapshot = SettingsSnapshot.decode(preferences.all)
             android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
-            engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; defaultStage=0; only stage1 is implemented")
+            engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; defaultStage=0; stage1/2 implemented; stage3 reserved")
             if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
                 val placement = Hyper3PlacementHook(engine)
                 try { installed = placement.install(param.classLoader) }
                 catch (error: Exception) { engine.failure("placement.initialize", error) }
                 catch (error: LinkageError) { engine.failure("placement.link", error) }
-                if (BuildConfig.P0_STAGE == 1 && installed != null) {
-                    try { p0Experiment = P0StageOneHook(engine, placement::p0Scope, snapshot.disableKeyguardScroll, snapshot.topDown).install(param.classLoader) }
-                    catch (error: Exception) { engine.failure("p0.stage1.initialize", error) }
-                    catch (error: LinkageError) { engine.failure("p0.stage1.link", error) }
+                if (BuildConfig.P0_STAGE in 1..2 && installed != null) {
+                    try {
+                        val aHook = P0StageOneHook(engine, placement::p0Scope, snapshot.disableKeyguardScroll, snapshot.topDown, BuildConfig.P0_STAGE)
+                        val aHandle = aHook.install(param.classLoader)
+                        if (aHandle != null) {
+                            if (BuildConfig.P0_STAGE == 1) p0Experiment = aHandle
+                            else {
+                                var fHandle: AutoCloseable? = null
+                                try { fHandle = P0StageTwoHook(engine, aHook).install(param.classLoader) }
+                                finally { if (fHandle == null) aHandle.close() }
+                                fHandle?.let { f -> p0Experiment = AutoCloseable { try { f.close() } finally { aHandle.close() } } }
+                            }
+                        }
+                    } catch (error: Exception) { engine.failure("p0.initialize", error) }
+                    catch (error: LinkageError) { engine.failure("p0.link", error) }
                 }
-                engine.log("p0 stage=${BuildConfig.P0_STAGE} enabledComponents=${if (p0Experiment != null) "A" else "none"} " +
-                    "installed=${p0Experiment != null} F=reserved W=reserved; stage2/3 not implemented")
+                engine.log("p0 stage=${BuildConfig.P0_STAGE} enabledComponents=${if (p0Experiment == null) "none" else if (BuildConfig.P0_STAGE == 2) "AF" else "A"} " +
+                    "installed=${p0Experiment != null} wProbeOnly=${BuildConfig.P0_STAGE == 2} wApplied=false stage3=reserved")
                 // Separate transaction: optional observation cannot roll back placement hooks.
                 android.util.Log.i("MiquidAssDiag", "alpha16 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }

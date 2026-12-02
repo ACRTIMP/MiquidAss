@@ -1,0 +1,106 @@
+package com.forgetwolf.miquidass.hook.scroll.p0
+
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewGroup
+import com.forgetwolf.miquidass.hook.compat.HostAccess
+import java.lang.reflect.Method
+
+/** Explicit inspected H4 contracts; computes no replacement geometry of its own. */
+internal class P0ContentHost(loader: ClassLoader) {
+    val access = HostAccess()
+    val nssl = loader.loadClass(P0ContentCaller.NSSL)
+    val calculator = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackSizeCalculator")
+    private val expandable = loader.loadClass("com.android.systemui.statusbar.notification.row.ExpandableView")
+    private val methodCache = mutableMapOf<Pair<Class<*>, String>, Method>()
+    private val min = expandable.getMethod("getMinHeight", Boolean::class.javaPrimitiveType)
+    private val showable = calculator.getDeclaredMethod("isShowable", expandable, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+    private val sequence = calculator.getDeclaredMethod("computeHeightPerNotificationLimit", nssl, Float::class.javaPrimitiveType).apply { isAccessible = true }
+    private val gap by lazy {
+        loader.loadClass(P0ReadPolicy.SSA).getDeclaredMethod("getGapHeightForChild", expandable, expandable).apply { isAccessible = true }
+    }
+    fun invoke(owner: Any, name: String): Any? = methodCache.getOrPut(owner.javaClass to name) {
+        var type: Class<*>? = owner.javaClass
+        var result: Method? = null
+        while (type != null && result == null) {
+            result = try { type.getDeclaredMethod(name) } catch (_: NoSuchMethodException) { null }
+            type = type.superclass
+        }
+        requireNotNull(result).apply { isAccessible = true }
+    }.invoke(owner)
+    fun number(owner: Any, name: String): Float = (invoke(owner, name) as Number).toFloat()
+    fun int(owner: Any, name: String): Int = (access.field(owner, name) as Number).toInt()
+    fun ambient(stack: Any): Any = access.field(stack, "mAmbientState")
+    fun calc(stack: Any): Any = access.field(stack, "mNotificationStackSizeCalculator")
+    fun shelf(stack: Any): Any? = access.nullableField(stack, "mShelf")
+    fun scrim(stack: Any): Int = (invoke(stack, "getScrimTopPaddingOrZero") as Number).toInt()
+    fun shelfHeight(stack: Any): Float = shelf(stack)?.let { number(it, "getIntrinsicHeight") } ?: 0f
+    fun expected(stack: ViewGroup): List<View> = (0 until stack.childCount).map { stack.getChildAt(it) }
+        .filter { it.visibility != View.GONE && it !== shelf(stack) }
+    fun lastShowable(stack: ViewGroup): View? {
+        val calc = calc(stack); val lock = invoke(calc, "onLockscreen") as Boolean
+        return (0 until stack.childCount).reversed().map { stack.getChildAt(it) }
+            .firstOrNull { showable.invoke(calc, it, lock) == true }
+    }
+    fun snapshot(stack: ViewGroup): P0ContentPolicy.Snapshot {
+        val calc = calc(stack)
+        val lock = invoke(calc, "onLockscreen") as Boolean
+        val all = (0 until stack.childCount).map { stack.getChildAt(it) }
+        val rows = all.map { view ->
+            val show = showable.invoke(calc, view, lock) as Boolean
+            // Non-showable rows still participate in identity/visibility checks, not F summation.
+            val values = if (show) listOf(view.visibility, number(view, "getHeightWithoutLockscreenConstraints"),
+                (min.invoke(view, true) as Number).toFloat(), number(view, "getIntrinsicHeight")) else listOf(view.visibility)
+            P0ContentPolicy.RowInput(view, show, values)
+        }
+        val algorithm = access.field(stack, "mStackScrollAlgorithm")
+        val shown = rows.filter { it.showable }
+        val gaps = shown.indices.drop(1).map { i -> (gap.invoke(algorithm, shown[i].identity, shown[i - 1].identity) as Number).toFloat() }
+        val divider = access.field(access.field(calc, "dividerHeight\$delegate"), "value") as Number
+        val amb = ambient(stack)
+        val globals = listOf<Any>(calc, amb, lock, access.field(calc, "saveSpaceOnLockscreen"),
+            divider.toFloat(), gaps, shelf(stack) ?: "no_shelf", shelfHeight(stack), scrim(stack),
+            int(stack, "mMaxDisplayedNotifications"), int(stack, "mMaxLayoutHeight"), stack.height, stack.width,
+            number(stack, "getIntrinsicPadding"), number(stack, "getTopPadding"), int(stack, "mBottomPadding"),
+            access.field(amb, "mFractionToShade"), stack.resources.configuration.toString())
+        return P0ContentPolicy.Snapshot(rows, globals)
+    }
+    fun full(calc: Any, stack: Any, shelf: Float): P0ContentPolicy.Full {
+        val seq = requireNotNull(sequence.invoke(calc, stack, shelf))
+        val iterator = invoke(seq, "iterator") as Iterator<*>
+        return P0ContentPolicy.full(iterator, { item ->
+            P0ContentPolicy.HeightItem(access.number(item, "notifsHeight"), access.number(item, "notifsHeightSavingSpace"),
+                access.number(item, "shelfHeightWithSpaceBefore"))
+        })
+    }
+    fun optional(block: () -> Any?): String = try { block()?.toString()?.replace(' ', '_') ?: "unknown" }
+        catch (_: Exception) { "unknown" } catch (_: LinkageError) { "unknown" }
+    fun contentValues(stack: ViewGroup): Map<String, String> {
+        val a = ambient(stack)
+        return linkedMapOf(
+            "intrinsic" to optional { access.field(stack, "mIntrinsicContentHeight") },
+            "content" to optional { access.field(stack, "mContentHeight") },
+            "scrollRange" to optional { invoke(stack, "getScrollRange") },
+            "ownScrollY" to optional { access.field(stack, "mOwnScrollY") },
+            "ambientContent" to optional { access.field(a, "mContentHeight") },
+            "mScrollable" to optional { access.field(stack, "mScrollable") },
+            "maxLayoutHeight" to optional { access.field(stack, "mMaxLayoutHeight") },
+            "stackEnd" to optional { access.field(a, "mStackEndHeight") },
+            "stackHeight" to optional { access.field(a, "mStackHeight") })
+    }
+    fun render(values: Map<String, String>?, suffix: String = ""): String =
+        (values ?: listOf("intrinsic", "content", "scrollRange", "ownScrollY", "ambientContent", "mScrollable", "maxLayoutHeight", "stackEnd", "stackHeight")
+            .associateWith { "unknown" }).entries.joinToString(" ") { "${it.key}$suffix=${it.value}" }
+    fun content(stack: ViewGroup): String = render(contentValues(stack))
+    fun rowBounds(view: View): String {
+        val p = IntArray(2); view.getLocationOnScreen(p)
+        val visible = Rect(); val intersects = view.getGlobalVisibleRect(visible)
+        val state = access.call(view, "getViewState")
+        return "rowId=${System.identityHashCode(view)} visibility=${view.visibility} " +
+            "hidden=${optional { access.field(state, "hidden") }} inShelf=${optional { access.field(state, "inShelf") }} " +
+            "screenBounds=${p[0]},${p[1]},${p[0] + view.width},${p[1] + view.height} " +
+            "globalVisible=$intersects globalRect=${visible.left},${visible.top},${visible.right},${visible.bottom} " +
+            "clipTop=${optional { invoke(view, "getClipTopAmount") }} clipBottom=${optional { invoke(view, "getClipBottomAmount") }} " +
+            "boundsSource=current_view_not_future_viewstate reachVerified=unknown"
+    }
+}

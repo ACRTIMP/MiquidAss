@@ -16,9 +16,10 @@ internal class P0StageOneHook(
     private val resolve: (Any) -> Hyper3PlacementHook.P0Scope?,
     private val disableScroll: Boolean,
     private val topDown: Boolean,
+    private val diagnosticStage: Int = 1,
 ) {
     private val access = HostAccess()
-    private val diag = P0Diagnostics(1)
+    private val diag = P0Diagnostics(diagnosticStage)
     private var nextSession = 0L
     private var nextRound = 0L
     private var nextSsa = 0L
@@ -92,6 +93,18 @@ internal class P0StageOneHook(
         }
         return State(++nextSession, scope.session, stack).also { owners[stack] = it }
     }
+    /** Stage2 reads only the existing A gate and current NSSL preflight. No A state mutation. */
+    data class ContentReadiness(val sessionId: Long, val token: Any, val round: Long?, val ssa: Long?, val readiness: String)
+    fun contentReadiness(stack: ViewGroup): ContentReadiness? {
+        val s = owners[stack] ?: return null
+        val scope = resolve(stack) ?: return null
+        if (scope.session !== s.token) return null
+        val ready = eligible(s) && rows(stack, access.nullableField(access.field(stack, "mAmbientState"), "mShelf")).isNotEmpty()
+        // No retained full View list: conservatively report preflight, never borrow old servedCount.
+        return ContentReadiness(s.id, s.token, budgets.get()?.takeIf { it.state === s }?.round, s.lastSsa,
+            if (ready) "preflight" else "unready")
+    }
+
     private fun hostS(stack: Any): Boolean {
         val calculator = access.field(stack, "mNotificationStackSizeCalculator")
         val injector = access.field(calculator, "notificationStackSizeCalculatorInjector")
@@ -223,7 +236,7 @@ internal class P0StageOneHook(
                 // Observation only, including no additional Sequence traversal or publication.
                 val b = budgets.get()
                 b?.state?.takeIf { it.stack === chain.getArg(0) }?.let { s ->
-                    diag.record("p0.compute.v", link(s, round = b.round), "limit=${chain.getArg(1)} originalVHeight=$original " +
+                    diag.record("p0.compute.v", link(s, round = b.round), "observer=A_baseline limit=${chain.getArg(1)} originalVHeight=$original " +
                         "callSite=unverified baselineVerified=false scrim=unknown seqItemCount=unknown isShowableCount=unknown saveSpace=${value { access.field(requireNotNull(chain.thisObject), "saveSpaceOnLockscreen") }} shelfHeight=${chain.getArg(2)}")
                 }
                 original
@@ -362,7 +375,7 @@ internal class P0StageOneHook(
                 }
             }
         }?.let { handles ->
-            engine.log("p0 stage=1 diagRevision=7 enabledComponents=A installed=true F=reserved W=reserved callerGuard=verified_framework_then_adjacent_getter_trampoline_then_host deviceVerification=pending")
+            engine.log("p0 stage=$diagnosticStage diagRevision=${if (diagnosticStage == 2) 1 else 7} callerRevision=7 enabledComponents=A installed=true component=A F=external_or_reserved W=reserved callerGuard=verified_framework_then_adjacent_getter_trampoline_then_host deviceVerification=pending")
             AutoCloseable { handles.close(); reads.remove(); ssaParents.remove(); budgets.remove(); frameworkCaches.remove(); owners.clear(); keyIds.clear() }
         }
     }

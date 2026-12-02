@@ -115,6 +115,21 @@ class BaseHook(private val module: XposedModule) {
             handles += handle
         }
 
+        /** Paired context around exactly ONE original call; after-errors preserve its result. */
+        fun <T> scopedAfter(target: Executable, suffix: String,
+                            enter: (XposedInterface.Chain) -> T,
+                            transform: (XposedInterface.Chain, T?, Any?) -> Any?,
+                            leave: (XposedInterface.Chain, T?, Boolean) -> Unit) {
+            val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->
+                ScopedInvocation.run({ enter(chain) }, { chain.proceed() },
+                    { context, original -> transform(chain, context, original) },
+                    { context, completed -> leave(chain, context, completed) },
+                    { phase, error -> failure("$id.$suffix.$phase", error) })
+            }
+
+            handles += handle
+        }
+
         override fun close() {
             handles.asReversed().forEach { handle ->
                 try { handle.unhook() } catch (error: Exception) { failure("$id.unhook", error) }

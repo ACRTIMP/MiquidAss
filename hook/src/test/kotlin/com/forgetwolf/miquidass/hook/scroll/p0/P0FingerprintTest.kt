@@ -37,4 +37,14 @@ class P0FingerprintTest {
         val trace = arrayOf(StackTraceElement(P0ReadPolicy.SSA, "resetViewStates", "R8", 21))
         assertEquals(21, P0ReadPolicy.directSsaFrame(trace)?.lineNumber)
     }
+    @Test fun stageTwoTimingAndRecoveryAssociationDoNotFloodStableEvents() {
+        assertEquals(P0Fingerprint.event("p0.compute.f", "extraTraversalMs=1.2 fHeight=20 recoveryRound=5 recoveryUpdateCallId=7"),
+            P0Fingerprint.event("p0.compute.f", "extraTraversalMs=2.3 fHeight=20 recoveryRound=6 recoveryUpdateCallId=8"))
+        assertNotEquals(P0Fingerprint.event("p0.compute.f", "fHeight=20"), P0Fingerprint.event("p0.compute.f", "fHeight=21"))
+    }
+    @Test fun movingBoundsAloneDoNotHideStructuralVisibilityChanges() {
+        assertEquals(P0Fingerprint.event("p0.row", "visibility=0 screenBounds=0,0,10,10 globalRect=0,0,10,10"),
+            P0Fingerprint.event("p0.row", "visibility=0 screenBounds=0,1,10,11 globalRect=0,1,10,11"))
+        assertNotEquals(P0Fingerprint.event("p0.row", "visibility=0"), P0Fingerprint.event("p0.row", "visibility=4"))
+    }
 }
