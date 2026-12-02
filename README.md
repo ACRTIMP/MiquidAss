@@ -32,6 +32,10 @@
 2. 您目前可以联系仓库中任意一位贡献者获取非商用许可。
 3. 第三方内容遵循各自许可证，详见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
+## 为什么做这个？
+
+本人不喜欢厂商剥夺用户选择权，强行喂食苹果的大粪，虽然有闭源的HyperLight实现，本人拒绝使用闭源软件，于是乎，就有了这个项目
+
 ## Build
 
 GitHub Actions verification passed for code commit `a53b354`:
