@@ -28,9 +28,9 @@
 
 ## 许可证
 
-本项目可授权的原创代码、构建脚本与测试采用 [Apache License 2.0](LICENSE)。
+本项目可授权的原创代码采用 [Apache License 2.0](LICENSE)。
 
-原创分析报告、审查表格及代理交接文档采用 [CC BY-SA 4.0 International](LICENSES/CC-BY-SA-4.0.txt)，适用范围与署名方式见 [ANALYSIS_LICENSE.md](ANALYSIS_LICENSE.md)。分析资料仍可仅保留在本地；添加许可证不代表会将其上传。
+文档部分采用 [CC BY-SA 4.0 International](LICENSES/CC-BY-SA-4.0.txt)，适用范围与署名方式见 [ANALYSIS_LICENSE.md](ANALYSIS_LICENSE.md)。
 
 第三方代码、固件、反编译片段与素材保留各自权利和许可证，详见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 
