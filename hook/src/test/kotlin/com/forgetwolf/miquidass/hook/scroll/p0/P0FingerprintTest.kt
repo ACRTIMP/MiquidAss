@@ -10,6 +10,14 @@ class P0FingerprintTest {
             P0Fingerprint.event("p0.exit", "gateEnabled=true lastASsaCallId=13 guardNanos=250"))
         assertNotEquals(P0Fingerprint.event("p0.a", "changedTotal=0"), P0Fingerprint.event("p0.a", "changedTotal=1"))
     }
+    @Test fun inactiveCounterNoiseAndWindowAnimationDoNotFillTheCapture() {
+        assertEquals(P0Fingerprint.event("p0.a", "eligible=false finalCollectionSize=0 getValueCallsSeen=3 receiverMatchedCount=0"),
+            P0Fingerprint.event("p0.a", "eligible=false finalCollectionSize=0 getValueCallsSeen=20 receiverMatchedCount=1"))
+        assertNotEquals(P0Fingerprint.event("p0.a", "eligible=true getValueCallsSeen=3"),
+            P0Fingerprint.event("p0.a", "eligible=true getValueCallsSeen=20"))
+        assertEquals(P0Fingerprint.event("p0.exit", "finalContent=100 finalStackEnd=50.0"),
+            P0Fingerprint.event("p0.exit", "finalContent=100 finalStackEnd=98.2"))
+    }
     @Test fun yOnlyAnimationDoesNotBecomeStructuralSummaryChanges() {
         val before = "visibility=0 hidden=false inShelf=false y=100.0 height=182 isLastNotif=true layoutIndex=2"
         val after = before.replace("y=100.0", "y=230.75")

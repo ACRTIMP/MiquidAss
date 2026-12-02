@@ -30,6 +30,7 @@ internal class P0StageOneHook(
 
     private class State(val id: Long, val token: Any, val stack: ViewGroup) {
         val gate = P0Gate()
+        val misses = P0MissTracker()
         var budgetRound: Long? = null
         var last = emptyList<WeakReference<View>>()
         var active = false
@@ -44,8 +45,17 @@ internal class P0StageOneHook(
     ) {
         var serving = false
         var receiverMatched = false
+        var callsSeen = 0
+        var receiverMatchedCount = 0
+        var ssaCallerCount = 0
+        var ssaCallerServed = 0
+        var mismatchedSsaCallers = 0
+        var mismatchChecks = 0
+        var rejectedFrame: StackTraceElement? = null
+        var rejectedReason: String? = null
+        var firstSsaReceiverId: Int? = null
         var served = 0
-        var rejectedNested = 0
+        var rejectedCallers = 0
         var firstA: Int? = null
         var lastA: Int? = null
         var firstServedHostLine: Int? = null
@@ -229,7 +239,7 @@ internal class P0StageOneHook(
                             check(delegate.javaClass == flow) { "Unexpected Flow implementation" }
                             frame.cleanupFailed = !cleanup(s, expected, !allowed)
                             if (frame.cleanupFailed) fail(s, "cleanup_failed", frame)
-                            frame.serving = allowed && s.gate.enabled
+                            frame.serving = allowed && s.gate.enabled && expected.isNotEmpty()
                         } catch (_: Exception) { fail(s, "preflight_failed", frame) }
                         catch (_: LinkageError) { fail(s, "preflight_linkage", frame) }
                     }
@@ -244,14 +254,32 @@ internal class P0StageOneHook(
             }
             after(getValue, "scoped-read") { chain, original ->
                 val frame = reads.get()
-                // Global hot path: TLS check first, then exact receiver identity; no logs or locks.
-                if (frame == null || !frame.serving || chain.thisObject !== frame.delegate) original else {
-                    frame.receiverMatched = true
+                // Global hot path remains TLS first. All counters are per-call, no logs/locks.
+                if (frame == null) original else {
+                    frame.callsSeen++
+                    val matched = chain.thisObject === frame.delegate
+                    if (matched) { frame.receiverMatched = true; frame.receiverMatchedCount++ }
+                    // Sample at most 8 non-target callers per eligible SSA. Target reads still
+                    // require their direct-caller guard; non-target reads are never replaced.
+                    val sampleMismatch = !matched && frame.serving && frame.eligible && frame.mismatchChecks < 8
+                    if (sampleMismatch) frame.mismatchChecks++
+                    if (!frame.serving || (!matched && !sampleMismatch)) return@after original
                     val start = System.nanoTime()
                     try {
-                        val caller = P0ReadPolicy.directSsaFrame(Thread.currentThread().stackTrace)
-                        if (caller == null) {
-                            frame.rejectedNested++
+                        val candidate = P0ReadPolicy.firstCallerFrame(Thread.currentThread().stackTrace)
+                        val direct = candidate?.className == P0ReadPolicy.SSA && candidate.methodName == "resetViewStates"
+                        if (direct) {
+                            frame.ssaCallerCount++
+                            frame.firstSsaReceiverId = frame.firstSsaReceiverId ?: System.identityHashCode(chain.thisObject)
+                        }
+                        if (!matched) {
+                            if (direct) frame.mismatchedSsaCallers++
+                            if (frame.rejectedReason == null) { frame.rejectedFrame = candidate; frame.rejectedReason = "receiver" }
+                            original
+                        } else if (!direct) {
+                            frame.rejectedCallers++
+                            frame.rejectedFrame = candidate
+                            frame.rejectedReason = "caller"
                             original
                         } else {
                             val actual = access.field(access.field(frame.algorithm, "mTempAlgorithmState"), "visibleChildren") as List<*>
@@ -260,16 +288,20 @@ internal class P0StageOneHook(
                             if (bound == null) {
                                 frame.serving = false
                                 frame.skip = "collection_not_ready_or_changed"
+                                frame.rejectedFrame = candidate
+                                frame.rejectedReason = "collection"
                                 // Defer logging/gate transition until outside this hot getter.
                                 original
                             } else {
                                 frame.firstA = frame.firstA ?: bound
                                 frame.lastA = bound
-                                if (frame.served == 0) frame.firstServedHostLine = caller.lineNumber.takeIf { it > 0 }
-                                if (frame.servedHostLines.size < 8 || frame.servedHostLines.containsKey(caller.lineNumber)) {
-                                    frame.servedHostLines[caller.lineNumber] = (frame.servedHostLines[caller.lineNumber] ?: 0) + 1
+                                val line = candidate?.lineNumber ?: -1
+                                if (frame.served == 0) frame.firstServedHostLine = line.takeIf { it > 0 }
+                                if (frame.servedHostLines.size < 8 || frame.servedHostLines.containsKey(line)) {
+                                    frame.servedHostLines[line] = (frame.servedHostLines[line] ?: 0) + 1
                                 }
                                 frame.served++
+                                frame.ssaCallerServed++
                                 bound
                             }
                         }
@@ -289,10 +321,21 @@ internal class P0StageOneHook(
         val s = f.state
         s.lastSsa = f.id
         if (!completed) fail(s, "ssa_throw", f)
-        if (f.eligible && completed && s.gate.enabled && (f.served == 0 || f.skip != "none"))
-            fail(s, if (f.skip != "none") f.skip else "no_direct_read_hit", f)
         val actual = access.field(access.field(f.algorithm, "mTempAlgorithmState"), "visibleChildren") as List<*>
         f.finalRows = actual.filterNotNull()
+        val emptyPass = f.expected.isEmpty() || actual.isEmpty()
+        val collectionReady = f.skip != "collection_not_ready_or_changed"
+        val stopForMiss = s.gate.enabled && s.misses.observe(f.eligible && completed, emptyPass, f.served, collectionReady)
+        if (f.eligible && completed && s.gate.enabled) {
+            when {
+                f.skip == "read_failed" || f.skip == "read_linkage" -> fail(s, f.skip, f)
+                f.served > 0 && (!collectionReady || emptyPass) -> fail(s, "collection_changed_after_serving", f)
+                emptyPass -> f.skip = "empty_pass"
+                !collectionReady -> f.skip = "collection_not_ready_retry"
+                stopForMiss -> fail(s, "no_direct_read_hit", f)
+                f.served == 0 -> f.skip = "no_direct_read_hit_retry"
+            }
+        }
         val after = snapshot(f.finalRows)
         val marked = after.keys.filter { view ->
             val injector = access.call(view, "getInjector")
@@ -312,7 +355,13 @@ internal class P0StageOneHook(
         val interactor = try { access.lazy(access.field(access.field(f.algorithm, "mInjector"), "notifStackingInteractor")) }
             catch (_: Exception) { null } catch (_: LinkageError) { null }
         // Scalar read failures remain unknown; they do not affect the A gate.
-        record(s, "p0.a", "scopeEntered=true eligible=${f.eligible} receiverMatched=${f.receiverMatched} servedCount=${f.served} " +
+        val rejected = f.rejectedFrame?.let { "${it.className}.${it.methodName}:${it.lineNumber}" } ?: "unknown"
+        record(s, "p0.a", "scopeEntered=true eligible=${f.eligible} emptyPass=$emptyPass expectedSize=${f.expected.size} " +
+            "getValueCallsSeen=${f.callsSeen} receiverMatched=${f.receiverMatched} receiverMatchedCount=${f.receiverMatchedCount} " +
+            "ssaCallerCount=${f.ssaCallerCount} ssaCallerServed=${f.ssaCallerServed} mismatchedSsaCallerCount=${f.mismatchedSsaCallers} " +
+            "receiverMismatchChecks=${f.mismatchChecks} receiverMismatchCheckLimit=8 " +
+            "expectedReceiverId=${System.identityHashCode(f.delegate)} firstSsaReceiverId=${f.firstSsaReceiverId ?: "unknown"} " +
+            "rejectedHostFrame=$rejected rejectedReason=${f.rejectedReason ?: "none"} servedCount=${f.served} missCount=${s.misses.count} missLimit=3 " +
             "skipReason=${if (!s.gate.enabled) s.gate.reason else f.skip} vCount=${f.v} aValue=${f.lastA ?: "unknown"} " +
             "firstA=${f.firstA ?: "unknown"} finalCollectionSize=${actual.size} takeSize=${if (f.served > 0) actual.size else "unknown"} takeSizeSource=derived " +
             "beforeSource=previous_view_state hiddenBefore=${f.before.values.count { it.hidden == true }} hiddenAfter=${after.values.count { it.hidden == true }} " +
@@ -321,7 +370,7 @@ internal class P0StageOneHook(
             "focusNotifCount=${value { interactor?.let { access.field(it, "focusNotifCount") } }} expansionChanging=${value { access.field(f.ambient, "mExpansionChanging") }} " +
             "lastVisibleRowId=${after.entries.lastOrNull { it.value.hidden == false }?.key?.let(System::identityHashCode) ?: "unknown"} " +
             "firstHiddenRowId=${after.entries.firstOrNull { it.value.hidden == true }?.key?.let(System::identityHashCode) ?: "unknown"} " +
-            "changedTotal=${changes.size} truncated=${(changes.size - 8).coerceAtLeast(0)} changeKind=structural rejectedNested=${f.rejectedNested} " +
+            "changedTotal=${changes.size} truncated=${(changes.size - 8).coerceAtLeast(0)} changeKind=structural rejectedCallerCount=${f.rejectedCallers} " +
             "firstServedHostLine=${f.firstServedHostLine ?: "unknown"} servedHostLines=${f.servedHostLines.entries.joinToString(",") { "${it.key}:${it.value}" }.ifEmpty { "unknown" }} " +
             "readSiteSource=runtime_stack_line firstServedStage=unknown takeReadVerified=unknown " +
             "guardNanos=${f.readNanos} completed=$completed throw=${!completed}", f)
@@ -332,8 +381,9 @@ internal class P0StageOneHook(
         }
         if (!f.eligible && s.active) { s.active = false; record(s, "p0.gate", "component=A result=skipped action=disable reason=scope_exit eligible=false", f) }
         if (s.gate.enabled) {
-            record(s, "p0.gate", "component=A result=${if (f.served > 0) "partial" else "skipped"} action=${if (f.served > 0) "enable" else "none"} " +
-                "reason=${if (f.served > 0) "read_hit_visibility_requires_device_review" else f.skip} eligible=${f.eligible}", f)
+            record(s, "p0.gate", "component=A result=${when { f.served > 0 -> "partial"; f.skip == "no_direct_read_hit_retry" -> "miss"; else -> "skipped" }} " +
+                "action=${if (f.served > 0) "enable" else "none"} " +
+                "reason=${if (f.served > 0) "read_hit_visibility_requires_device_review" else f.skip} eligible=${f.eligible} missCount=${s.misses.count} missLimit=3", f)
         }
         record(s, "p0.gate", "component=group result=${if (s.gate.enabled) "partial" else "error"} action=none reason=stage1_experiment_F_W_reserved eligible=${f.eligible}", f)
     }

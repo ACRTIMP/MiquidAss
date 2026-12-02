@@ -35,4 +35,41 @@ class P0ReadPolicyTest {
         assertFalse(gate.recoveryPending)
         assertFalse(gate.enabled)
     }
+    @Test fun emptyStartupPassesCannotEndTheExperiment() {
+        val misses = P0MissTracker()
+        repeat(20) { assertFalse(misses.observe(true, true, 0, true)) }
+        assertEquals(0, misses.count)
+        assertFalse(misses.observe(true, false, 0, true))
+        assertEquals(1, misses.count)
+    }
+    @Test fun onlyThreeConsecutiveEligibleNonemptyMissesReachTheLimit() {
+        val misses = P0MissTracker()
+        assertFalse(misses.observe(true, false, 0, true))
+        assertFalse(misses.observe(true, false, 0, true))
+        assertTrue(misses.observe(true, false, 0, true))
+        assertEquals(3, misses.count)
+    }
+    @Test fun SuccessIneligibleEmptyAndUnreadyPassesBreakMissStreak() {
+        val misses = P0MissTracker()
+        listOf(
+            { misses.observe(true, false, 2, true) },
+            { misses.observe(false, false, 0, true) },
+            { misses.observe(true, true, 0, true) },
+            { misses.observe(true, false, 0, false) },
+        ).forEach { reset ->
+            misses.observe(true, false, 0, true)
+            misses.observe(true, false, 0, true)
+            assertFalse(reset())
+            assertEquals(0, misses.count)
+            assertFalse(misses.observe(true, false, 0, true))
+            // Start the next case independently.
+            misses.observe(false, false, 0, true)
+        }
+    }
+    @Test fun rejectedCallerIsAvailableWithoutRelaxingTheAllowlist() {
+        val trace = arrayOf(StackTraceElement("unknown.bridge.Hook", "invoke", "Bridge", 7),
+            StackTraceElement(P0ReadPolicy.SSA, "resetViewStates", "R8", 21))
+        assertEquals("unknown.bridge.Hook", P0ReadPolicy.firstCallerFrame(trace)?.className)
+        assertNull(P0ReadPolicy.directSsaFrame(trace))
+    }
 }

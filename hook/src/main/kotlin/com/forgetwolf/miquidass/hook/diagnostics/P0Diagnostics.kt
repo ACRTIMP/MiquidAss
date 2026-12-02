@@ -8,7 +8,7 @@ import android.util.Log
 internal class P0Diagnostics(private val stage: Int) {
     private val previous = mutableMapOf<String, String>()
     private var suppressed = 0
-    private val recorder = DiagnosticRecorder(750) {
+    private val recorder = DiagnosticRecorder(1800) {
         Log.i("MiquidAssP0", if (it.startsWith("capture-limit=")) "event=diag.limit stage=$stage suppressed=$suppressed $it" else it)
     }
     data class Link(val session: Long, val round: Long?, val ssa: Long?, val depth: Int, val owner: Int)
@@ -26,7 +26,7 @@ internal class P0Diagnostics(private val stage: Int) {
             recorder.record(event, "t=${SystemClock.elapsedRealtime()} pid=${Process.myPid()} " +
                 "sessionId=${link.session} budgetRound=${link.round ?: "unknown"} " +
                 "ssaCallId=${link.ssa ?: "unknown"} stackEndCallId=unknown depth=${link.depth} " +
-                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=2 " +
+                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=3 " +
                 "enabledComponents=A suppressed=$suppressed $detail")
         } catch (_: Exception) { /* Observation must not change behavior. */ }
         catch (_: LinkageError) { }
