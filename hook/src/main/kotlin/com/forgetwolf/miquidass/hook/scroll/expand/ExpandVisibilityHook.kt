@@ -20,8 +20,8 @@ internal class ExpandVisibilityHook(private val engine: BaseHook,
     private var reports = 0
     private class Click(val row: View, val parent: View?, val selected: KeyguardPlacementOwner,
                         val expanded: Boolean, val own: Int)
-    private class Intent(val id: Long, val click: Click, val callbacks: MutableList<Runnable>) {
-        lateinit var runnable: Runnable
+    private class Intent(val id: Long, val click: Click) {
+        lateinit var callback: HostCompletionCallback
         lateinit var detach: View.OnAttachStateChangeListener
     }
     private class Scroll(val stack: Any, val row: View, val target: Int, var used: Boolean = false)
@@ -63,7 +63,7 @@ internal class ExpandVisibilityHook(private val engine: BaseHook,
     }
     private fun unlink(intent: Intent, executing: Boolean) {
         pending.remove(intent.click.selected.stack)
-        if (!executing) intent.callbacks.remove(intent.runnable)
+        if (!executing) intent.callback.cancel()
         intent.click.row.removeOnAttachStateChangeListener(intent.detach)
     }
     private fun cancel(stack: Any, reason: String) {
@@ -85,13 +85,34 @@ internal class ExpandVisibilityHook(private val engine: BaseHook,
         val linear = layoutType.getDeclaredMethod("getPositionInLinearLayout", View::class.java, boolean).apply { isAccessible = true }
         val scrim = algorithmType.getDeclaredMethod("getScrimTopPaddingOrZero", ambientType).apply { isAccessible = true }
         val completion = layoutType.getDeclaredField("mAnimationFinishedRunnables").apply { isAccessible = true }
-        // Preflight explicit retained H4 row contract before installing any interceptor.
-        rowType.getDeclaredField("mNotificationParent")
-        clickType.getDeclaredField("this\$0")
+        // Verify actual host contracts before any interceptor is installed, not on the first click.
+        check(MutableCollection::class.java.isAssignableFrom(completion.type)) {
+            "Unsupported completion container: ${completion.type.name}"
+        }
+        check(rowType.getField("mNotificationParent").type == rowType)
+        check(clickType.getDeclaredField("this\$0").type == rowType)
+        listOf("shouldShowPublic", "isHeadsUpState", "isPromotedOngoing", "isExpanded\$1").forEach {
+            check(rowType.getMethod(it).returnType == boolean) { "Unexpected row method $it" }
+        }
+        listOf("mIsSummaryWithChildren", "mChildrenExpanded").forEach {
+            check(rowType.getField(it).type == boolean) { "Unexpected row field $it" }
+        }
+        listOf("mIsBeingDragged", "mExpandingNotification").forEach {
+            check(layoutType.getField(it).type == boolean) { "Unexpected layout field $it" }
+        }
+        check(layoutType.getField("mExtraTopInsetForFullShadeTransition").type == Float::class.javaPrimitiveType)
+        check(layoutType.getField("mAmbientState").type == ambientType)
+        check(ambientType.getField("mOverExpansion").type == Float::class.javaPrimitiveType)
+        val entryType = rowType.getMethod("getEntry").returnType
+        val sbnType = entryType.getField("mSbn").type
+        check(sbnType.getField("mIsFocusNotification").type == boolean)
+        check(rowType.getMethod("getIntrinsicHeight").returnType == integer)
+        val scrollerType = layoutType.getField("mScroller").type
+        check(scrollerType.getMethod("isFinished").returnType == boolean)
 
         fun run(intent: Intent) {
             if (pending[intent.click.selected.stack] !== intent) return
-            // Host iterates and clears the callback list; do not mutate it from its own callback.
+            // Host iterates and clears the completion collection; do not remove from inside it.
             unlink(intent, true)
             val click = intent.click
             val current = click.selected
@@ -149,10 +170,9 @@ internal class ExpandVisibilityHook(private val engine: BaseHook,
                 }
             }, { _, click, original ->
                 if (click != null && !click.expanded && expanded(click.row) && reject(click.selected, click.row) == null) {
-                    @Suppress("UNCHECKED_CAST")
-                    val callbacks = completion.get(click.selected.stack) as MutableList<Runnable>
-                    val intent = Intent(++sequence, click, callbacks)
-                    intent.runnable = Runnable {
+                    val callbacks = HostCompletionCallback.collection(requireNotNull(completion.get(click.selected.stack)))
+                    val intent = Intent(++sequence, click)
+                    intent.callback = HostCompletionCallback(callbacks) {
                         try { run(intent) }
                         catch (error: Exception) { engine.failure("expand.callback", error) }
                         catch (error: LinkageError) { engine.failure("expand.callback.link", error) }
@@ -162,8 +182,13 @@ internal class ExpandVisibilityHook(private val engine: BaseHook,
                         override fun onViewDetachedFromWindow(v: View) { cancel(click.selected.stack, "detach") }
                     }
                     pending[click.selected.stack] = intent
-                    click.row.addOnAttachStateChangeListener(intent.detach)
-                    callbacks.add(intent.runnable)
+                    try {
+                        click.row.addOnAttachStateChangeListener(intent.detach)
+                        intent.callback.enqueue()
+                    } catch (error: Exception) {
+                        unlink(intent, false)
+                        throw error
+                    }
                     report(intent, "queued=host-state-completion")
                 }
                 original

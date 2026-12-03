@@ -19,12 +19,12 @@ internal object ExpandVisibilityPolicy {
         val useParent = parent != null && parent.height <= available
         val selected = if (useParent) requireNotNull(parent) else row
         val predictedTop = stackY + scrim + selected.linearTop
-        // Tall targets reveal their beginning; fitting groups are revealed as a whole.
+        // Tall targets reveal their beginning; fitting groups get priority, subject to range.
         val absolute = if (selected.height > available) predictedTop - top
             else predictedTop + selected.height - bottom
         if (!absolute.isFinite() || absolute > Int.MAX_VALUE) return Decision(null, useParent, "target-overflow")
-        // absolute already includes the old scroll's inverse projection. Do not subtract own twice.
-        // Equivalently: own + (predictedBottom - own - bottom).
+        // predictedTop is in unscrolled layout coordinates, not a clipped/scaled screen Y.
+        // absolute is the destination own. Neither add nor subtract the existing own again.
         val target = ceil(absolute.coerceAtLeast(0.0)).coerceAtMost(range.toDouble()).toInt()
         return if (target > own) Decision(target, useParent, if (absolute > range) "range-limited" else "reveal")
         else Decision(null, useParent, "already-visible")
