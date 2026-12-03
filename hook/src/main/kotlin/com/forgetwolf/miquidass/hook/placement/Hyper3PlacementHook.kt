@@ -9,7 +9,6 @@ import com.forgetwolf.miquidass.hook.placement.port.Hyper3CapacityAdapter
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3CountSource
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3StateSource
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3GeometryAdapter
-import com.forgetwolf.miquidass.hook.placement.port.H3RowRestoration
 import com.forgetwolf.miquidass.hook.placement.port.TopEventTargetAdapter
 import com.forgetwolf.miquidass.hook.placement.port.FlingTargetAdapter
 import com.forgetwolf.miquidass.hook.placement.port.KeyguardPlacementOwner
@@ -47,6 +46,7 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         val collectState = stateMap.getDeclaredMethod("collect", collectorType, loader.loadClass("kotlin.coroutines.Continuation"))
         stateMap.getDeclaredField("\$r8\$classId")
         val stateType = loader.loadClass("com.miui.systemui.notification.data.KeyguardNotificationState")
+        val stackingDiagnosticBudget = IntArray(3)
         class Session(val owner: Any) {
             var failed = false
             var ready = false
@@ -57,6 +57,13 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             val capacity = Hyper3CapacityAdapter(loader, access, engine::log).also { it.preflight() }
             val reports = mutableSetOf<String>()
             var reportLimitReached = false
+            val stackingReports = IntArray(3)
+            fun reportStacking(stage: Int, fields: () -> String) {
+                if (stackingReports[stage] >= 8 || stackingDiagnosticBudget[stage] >= 16) return
+                stackingReports[stage]++
+                stackingDiagnosticBudget[stage]++
+                Log.i("MiquidAssPlacement", "p2 stage=$stage owner=${System.identityHashCode(owner)} nssl=${System.identityHashCode(stack)} ${fields()}")
+            }
             @Synchronized fun report(value: String) {
                 if (reports.size >= 64) {
                     if (!reportLimitReached) {
@@ -129,7 +136,6 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             P0Scope(current, current.ready && geometry.snapshot(current.owner)?.ordinaryKeyguard == true)
         } }
         val layoutType = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
-        val rows = H3RowRestoration(loader)
         val countParent = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$bind\$2\$2")
         val countParentInvoke = countParent.getDeclaredMethod("invokeSuspend", Any::class.java)
         countParent.getDeclaredField("this\$0")
@@ -149,12 +155,24 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             .getDeclaredMethod("getGapHeightForChild", viewType, viewType)
         val stacking = loader.loadClass("com.miui.systemui.notification.domain.interactor.NotificationStackingInteractor")
         val viewBase = loader.loadClass("com.miui.systemui.notification.row.ExpandableViewBase")
-        val empty = loader.loadClass("com.miui.systemui.notification.view.NotificationRowStackingInfo").getField("EMPTY").get(null)
-        val rowCalculations = listOf(
-            stacking.getDeclaredMethod("calculateStackingInfo", viewBase, floatType, floatType, boolType, floatType),
-            stacking.getDeclaredMethod("updateChildStackingInfo", viewBase, floatType, floatType),
-            stacking.getDeclaredMethod("updateParentStackingInfo", viewBase, floatType, floatType),
-            stacking.getDeclaredMethod("handleHeader", floatType, floatType, floatType, floatType))
+        val rowCalculation = stacking.getDeclaredMethod("calculateStackingInfo", viewBase,
+            floatType, floatType, boolType, floatType)
+        val rowInfo = loader.loadClass("com.miui.systemui.notification.view.NotificationRowStackingInfo")
+        val rowInjector = loader.loadClass("com.android.systemui.statusbar.notification.row.ExpandableViewInjector")
+        val applyStacking = rowInjector.getDeclaredMethod("applyViewStackingInfo", viewType, rowInfo,
+            floatType, floatType, floatType, floatType)
+        val dimStacking = rowInjector.getDeclaredMethod("updateDimmingAndVisible", rowInfo)
+        fun rowSession(row: Any): Session? {
+            var view = row as? View
+            while (view != null) {
+                lookup(view)?.let { return it }
+                view = view.parent as? View
+            }
+            return null
+        }
+        fun stackingResult(result: Any): String =
+            "distance=${access.number(result, "stackingDistance")} scale=${access.number(result, "stackingScale")} " +
+                "clip=${access.field(result, "clipAmount")} progress=${access.number(result, "progress")}"
         val predictedTop = stacking.getDeclaredMethod("calculateKeyguardNotifTop", floatType, floatType, floatType)
         val installed = engine.transaction("placement.hyper3") {
             observe(countParentInvoke, "count-owner-context") { chain, phase ->
@@ -206,15 +224,55 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                         chain.getArg(1) as? View, access.number(ambient, "mFractionToShade")))
                 } catch (error: Exception) { current.fail(error); null }
             }
-            rowCalculations.forEachIndexed { index, method ->
-                replace(method, "linear-${method.name}") { chain ->
-                    val calculator = requireNotNull(chain.thisObject)
-                    val current = refactorSession(access.lazy(access.field(calculator, "notifContainerRefactor")))
-                    if (!current.ready || geometry.origin(current.owner) == null) null else try {
-                        if (index < 3) rows.restore(chain.getArg(0), calculator)
-                        Replacement(empty)
-                    } catch (error: Exception) { current.fail(error); null }
+            // P2: the host owns the entire row/group/header stacking application and reset.
+            // Only container prediction stays linear below. These observers never replace a result.
+            after(rowCalculation, "host-row-stacking") { chain, original ->
+                if (stackingDiagnosticBudget[0] >= 16) return@after original
+                val calculator = requireNotNull(chain.thisObject)
+                val current = lookup(access.lazy(access.field(calculator, "notifContainerRefactor")))
+                if (current != null && current.ready && current.stackingReports[0] < 8 &&
+                    geometry.snapshot(current.owner)?.ordinaryKeyguard == true && original != null) {
+                    current.reportStacking(0) {
+                        val ambient = access.field(current.stack, "mAmbientState")
+                        val injector = access.lazy(access.field(current.refactor, "nsslControllerInjector"))
+                        "row=${System.identityHashCode(chain.getArg(0))} " +
+                            "bottom=${access.number(injector, "stackingBottom")} top=${access.call(current.stack, "getTopPadding")} " +
+                            "stackY=${access.number(ambient, "mStackY")} boundary=${access.number(calculator, "stackingBoundary")} " +
+                            "line1=${access.field(calculator, "stackingHeight1")} line2=${access.field(calculator, "stackingHeight2")} " +
+                            "inputY=${chain.getArg(1)} height=${chain.getArg(2)} last=${chain.getArg(3)} pivot=${chain.getArg(4)} " +
+                            stackingResult(original)
+                    }
                 }
+                original
+            }
+            after(applyStacking, "host-row-applied") { chain, original ->
+                if (stackingDiagnosticBudget[1] >= 16) return@after original
+                val row = chain.getArg(0)
+                val current = rowSession(row)
+                if (current != null && current.ready && current.stackingReports[1] < 8 &&
+                    geometry.snapshot(current.owner)?.ordinaryKeyguard == true) {
+                    current.reportStacking(1) {
+                        "row=${System.identityHashCode(row)} ${stackingResult(chain.getArg(1))} " +
+                            "y=${access.call(row, "getSuperTranslationY")} scale=${access.call(row, "getSuperScaleY")} " +
+                            "extClip=${access.call(row, "getExtClipBottomAmount")} actual=${access.call(row, "getActualHeight")}"
+                    }
+                }
+                original
+            }
+            after(dimStacking, "host-row-visible") { chain, original ->
+                if (stackingDiagnosticBudget[2] >= 16) return@after original
+                val injector = requireNotNull(chain.thisObject)
+                val row = access.field(injector, "view")
+                val current = rowSession(row)
+                if (current != null && current.ready && current.stackingReports[2] < 8 &&
+                    geometry.snapshot(current.owner)?.ordinaryKeyguard == true) {
+                    current.reportStacking(2) {
+                        "row=${System.identityHashCode(row)} ${stackingResult(chain.getArg(0))} " +
+                            "hiddenByStack=${access.field(injector, "shouldHideDueToStacking")} " +
+                            "visibility=${(row as View).visibility} alpha=${access.call(row, "getSuperAlpha")}"
+                    }
+                }
+                original
             }
             replace(predictedTop, "linear-top") { chain ->
                 val current = refactorSession(access.lazy(access.field(requireNotNull(chain.thisObject), "notifContainerRefactor")))
@@ -230,7 +288,7 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 val source = access.value(access.field(keyguard, "notificationContainerBounds\$delegate"))
                 val result = current.bounds.bind(requireNotNull(original), source, current.showing, current.mode, current.safeBottom,
                     access.field(owner, "scope"))
-                engine.log("hyper3: dynamic clock top + H4 safe bottom and translated capacity connected; LIST only")
+                engine.log("hyper3: dynamic clock top + H4 safe bottom; native row stacking; translated capacity LIST only")
                 result
             }
             replace(position, "static-padding") { chain ->
