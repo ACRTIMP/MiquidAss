@@ -33,17 +33,25 @@ internal object P0ContentPolicy {
         fun height(save: Boolean): Float? = if (listOf(normal, compact, shelf).all { it.isFinite() && it >= 0f })
             ((if (save) compact else normal) + shelf).takeIf { it.isFinite() } else null
     }
-    data class Full(val last: HeightItem?, val count: Int, val complete: Boolean) {
+    data class Full(val last: HeightItem?, val count: Int, val complete: Boolean,
+                    val peak: HeightItem? = null, val peakIndex: Int = -1, val hugeCount: Int = 0) {
         fun height(save: Boolean): Float? = if (complete) last?.height(save) else null
     }
     /** One traversal. An over-limit or throwing iterator never yields a usable partial result. */
     fun full(iterator: Iterator<*>, decode: (Any) -> HeightItem, limit: Int = 4096): Full {
         var count = 0; var last: HeightItem? = null
+        var peak: HeightItem? = null; var peakIndex = -1; var huge = 0
         while (iterator.hasNext()) {
-            if (count >= limit) return Full(null, count, false)
-            last = decode(requireNotNull(iterator.next()))
+            if (count >= limit) return Full(null, count, false, peak, peakIndex, huge)
+            val item = decode(requireNotNull(iterator.next()))
+            // Diagnostic only: flag absurd sequence items without changing the selected height.
+            if (listOf(item.normal, item.compact, item.shelf).any { !it.isFinite() || it > 1_000_000f }) {
+                if (peak == null) { peak = item; peakIndex = count }
+                huge++
+            }
+            last = item
             count++
         }
-        return Full(last, count, true)
+        return Full(last, count, true, peak, peakIndex, huge)
     }
 }

@@ -46,6 +46,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var collectionSame: Boolean? = null; var inputsSame: Boolean? = null
         var sequenceCount: Int? = null; var sequenceComplete: Boolean? = null
         var lastItem: P0ContentPolicy.HeightItem? = null; var saveSpace: Boolean? = null
+        var peakItem: P0ContentPolicy.HeightItem? = null; var peakIndex = -1; var hugeCount = 0
         var traversalNanos = 0L
         var callerReason = "unobserved"; var callerTrace: Array<StackTraceElement>? = null
         var clampCalls = 0; var clampedY: Int? = null
@@ -243,6 +244,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             val full = try { host.full(requireNotNull(chain.thisObject), f.stack, (chain.getArg(2) as Number).toFloat()) }
                 finally { f.traversalNanos = System.nanoTime() - start }
             f.sequenceCount = full.count; f.sequenceComplete = full.complete; f.lastItem = full.last
+            f.peakItem = full.peak; f.peakIndex = full.peakIndex; f.hugeCount = full.hugeCount
             val afterFull = host.snapshot(f.stack)
             f.collectionSame = f.collectionSame == true && beforeFull.collectionSame(afterFull)
             f.inputsSame = f.inputsSame == true && beforeFull.inputsSame(afterFull)
@@ -304,6 +306,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     "fEqV=${if (f.originalV != null && f.fHeight != null) f.fHeight == f.originalV else "unknown"} seqItemCount=${f.sequenceCount ?: "unknown"} lastItemIndex=${if (f.sequenceComplete == true && (f.sequenceCount ?: 0) > 0) requireNotNull(f.sequenceCount) - 1 else "unknown"} " +
                     "sequenceComplete=${f.sequenceComplete ?: "unknown"} selectedHeightColumn=${when(f.saveSpace) { true -> "saving"; false -> "normal"; else -> "unknown" }} " +
                     "notifsHeight=${f.lastItem?.normal ?: "unknown"} notifsHeightSavingSpace=${f.lastItem?.compact ?: "unknown"} shelfComponent=${f.lastItem?.shelf ?: "unknown"} " +
+                    "peakItemIndex=${f.peakIndex} peakNotifsHeight=${f.peakItem?.normal ?: "none"} peakNotifsHeightSavingSpace=${f.peakItem?.compact ?: "none"} peakShelfComponent=${f.peakItem?.shelf ?: "none"} hugeItemCount=${f.hugeCount} " +
                     "collectionSame=${f.collectionSame ?: "unknown"} heightInputsSame=${f.inputsSame ?: "unknown"} " +
                     "snapshotSameAsV=${if (f.collectionSame == null || f.inputsSame == null) "unknown" else f.collectionSame == true && f.inputsSame == true} " +
                     "contentToken=${f.snapshot?.token() ?: "unknown"} tokenUse=log_only aReadiness=${f.readiness?.readiness ?: "unready"} extraTraversalMs=${f.traversalNanos / 1_000_000.0}")
