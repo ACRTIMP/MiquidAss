@@ -3,7 +3,7 @@ package com.forgetwolf.miquidass.hook.scroll.p0
 /** Pure stage2 decisions. None of these values writes a host field. */
 internal object P0ContentPolicy {
     data class RowInput(val identity: Any, val showable: Boolean, val values: List<Any>)
-    data class Snapshot(val rows: List<RowInput>, val globals: List<Any>) {
+    data class Snapshot(val rows: List<RowInput>, val globals: List<Any>, val inputIssue: String? = null) {
         fun collectionSame(other: Snapshot): Boolean {
             val a = rows.filter { it.showable }; val b = other.rows.filter { it.showable }
             return a.size == b.size && a.indices.all { a[it].identity === b[it].identity }
@@ -34,8 +34,9 @@ internal object P0ContentPolicy {
             ((if (save) compact else normal) + shelf).takeIf { it.isFinite() } else null
     }
     data class Full(val last: HeightItem?, val count: Int, val complete: Boolean,
-                    val peak: HeightItem? = null, val peakIndex: Int = -1, val hugeCount: Int = 0) {
-        fun height(save: Boolean): Float? = if (complete) last?.height(save) else null
+                    val peak: HeightItem? = null, val peakIndex: Int = -1, val hugeCount: Int = 0,
+                    val inputIssue: String? = null) {
+        fun height(save: Boolean): Float? = if (complete && inputIssue == null) last?.height(save) else null
     }
     /** One traversal. An over-limit or throwing iterator never yields a usable partial result. */
     fun full(iterator: Iterator<*>, decode: (Any) -> HeightItem, limit: Int = 4096): Full {

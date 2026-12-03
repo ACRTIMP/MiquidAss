@@ -33,7 +33,8 @@ internal class P0WindowBudget(
     }
     private val rows = snapshot.rows.map(::Row)
     private val globals = snapshot.globals.map(::capture)
-    fun matches(snapshot: P0ContentPolicy.Snapshot) = rows.size == snapshot.rows.size &&
+    private val validInputs = snapshot.inputIssue == null
+    fun matches(snapshot: P0ContentPolicy.Snapshot) = validInputs && snapshot.inputIssue == null && rows.size == snapshot.rows.size &&
         rows.indices.all { rows[it].matches(snapshot.rows[it]) } && globals.size == snapshot.globals.size &&
         globals.indices.all { globals[it].matches(snapshot.globals[it]) }
 

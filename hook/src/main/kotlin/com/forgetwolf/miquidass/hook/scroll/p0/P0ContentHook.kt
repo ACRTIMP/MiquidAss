@@ -33,6 +33,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var state: State? = null
         var snapshot: P0ContentPolicy.Snapshot? = null
         var capabilityAtEntry = false
+        var inputIssue: String? = null
         var before: Map<String, String>? = null
         var skip = "none"
         var computes = 0; var completedComputes = 0; var throwingComputes = 0; var direct = 0; var nested = 0; var rejected = 0
@@ -136,7 +137,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             f?.let { it.wReads++ }
             val real = (original as? Number)?.toFloat() ?: return miss("W_invalid_getter")
             // Also proves the NSSL body has written this round's F before W is served.
-            if (!budget.canServe(host.snapshot(p.stack), real, true, s.recovery.pending)) return miss("W_inputs_or_phase_changed")
+            val snapshot = host.snapshot(p.stack)
+            snapshot.inputIssue?.let { return miss("W_$it") }
+            if (!budget.canServe(snapshot, real, true, s.recovery.pending)) return miss("W_inputs_or_phase_changed")
             p.candidate = budget.intrinsic; p.budgetUpdate = budget.updateId
             p.source = if (f != null) "direct_round_original_v" else "committed_original_v"
             p.applied = true; f?.let { it.wApplied++ }
@@ -233,9 +236,11 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         if (windowEnabled && branch(f.stack) != "intrinsic") { f.skip = "W_branch_not_intrinsic"; return original }
 
         val initial = f.snapshot ?: run { f.skip = "snapshot_unverified"; return original }
+        initial.inputIssue?.let { f.inputIssue = it; f.skip = it; return original }
         f.collecting = true
         try {
             val beforeFull = host.snapshot(f.stack)
+            beforeFull.inputIssue?.let { f.inputIssue = it; f.skip = it; return original }
             f.collectionSame = initial.collectionSame(beforeFull)
             f.inputsSame = initial.inputsSame(beforeFull)
             if (f.collectionSame != true || f.inputsSame != true) { f.skip = "snapshot_changed"; return original }
@@ -245,7 +250,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 finally { f.traversalNanos = System.nanoTime() - start }
             f.sequenceCount = full.count; f.sequenceComplete = full.complete; f.lastItem = full.last
             f.peakItem = full.peak; f.peakIndex = full.peakIndex; f.hugeCount = full.hugeCount
+            full.inputIssue?.let { f.inputIssue = it; f.skip = it; return original }
             val afterFull = host.snapshot(f.stack)
+            afterFull.inputIssue?.let { f.inputIssue = it; f.skip = it; return original }
             f.collectionSame = f.collectionSame == true && beforeFull.collectionSame(afterFull)
             f.inputsSame = f.inputsSame == true && beforeFull.inputsSame(afterFull)
             val latest = ready(f.stack)
@@ -296,7 +303,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 record(f, "p0.gate", "component=F result=${if (f.applied) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${f.skip} eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
                 record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
                 record(f, "p0.content", "phase=update_exit completed=$completed fApplied=${f.applied} fFallback=${f.skip} " +
-                    "aReadiness=${f.readiness?.readiness ?: "unready"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} beforeSource=update_entry " +
+                    "aReadiness=${f.readiness?.readiness ?: "unready"} heightInputIssue=${f.inputIssue ?: "none"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} beforeSource=update_entry " +
                     "${host.render(f.before, "Before")} ${host.render(after, "After")} clampCalls=${f.clampCalls} clampObservedY=${f.clampedY ?: "unknown"} " +
                     "contentNotifications=${f.contentNotifications} notifiedHeight=${f.notifiedHeight ?: "unknown"}")
                 record(f, "p0.compute.v", "component=F limit=${host.int(f.stack, "mMaxDisplayedNotifications")} originalVHeight=${f.originalV ?: "unknown"} " +
@@ -343,12 +350,25 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         val compute = host.calculator.getDeclaredMethod("computeHeight", host.nssl, intType, floatType)
         val stackEnd = host.nssl.getDeclaredMethod("updateStackEndHeightAndStackHeight", floatType)
         val intrinsic = host.nssl.getDeclaredMethod("getIntrinsicContentHeight")
+        val viewHeight = host.contentView.getDeclaredMethod("getViewHeight", intType, Boolean::class.javaPrimitiveType)
         val clamp = host.nssl.getDeclaredMethod("clampScrollPosition")
         val notify = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl")
             .getDeclaredMethod("onContentHeightUpdated", intType)
         val scroll = host.nssl.getDeclaredMethod("setOwnScrollY", Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, intType)
         return engine.transaction("p0.stage$stage") {
+            scopedAfter(viewHeight, "aod-height-input", { chain ->
+                try { host.beginHeightInput(requireNotNull(chain.thisObject), (chain.getArg(0) as Number).toInt()) }
+                catch (_: Exception) { host.heightInputs.reject(P0HeightInputGuard.UNVERIFIED); null }
+                catch (_: LinkageError) { host.heightInputs.reject(P0HeightInputGuard.UNVERIFIED); null }
+            }, { _, child, original ->
+                try { host.endHeightInput(child, original, true) }
+                catch (_: Exception) { host.heightInputs.reject(P0HeightInputGuard.UNVERIFIED) }
+                catch (_: LinkageError) { host.heightInputs.reject(P0HeightInputGuard.UNVERIFIED) }
+                original // Observe the actual host return; never replace it or call measure.
+            }, { _, child, completed ->
+                if (!completed && child != null) host.heightInputs.reject(P0HeightInputGuard.UNVERIFIED)
+            })
             observe(scroll, "scroll-geometry") { chain, phase ->
                 if (phase == "after" && mainThread()) safe {
                     val stack = chain.thisObject as ViewGroup
@@ -447,7 +467,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 original // Stage2 remains read-only; stage3 only transforms a verified stackEnd read.
             }
         }?.let { handles ->
-            engine.log("p0 stage=$stage diagRevision=${if (windowEnabled) 2 else 1} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
+            engine.log("p0 stage=$stage diagRevision=${if (windowEnabled) 4 else 1} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
             AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); frameworkCaches.remove(); states.clear() }
         }
     }

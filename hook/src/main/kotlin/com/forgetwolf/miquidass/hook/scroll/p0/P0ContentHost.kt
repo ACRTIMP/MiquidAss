@@ -8,9 +8,32 @@ import java.lang.reflect.Method
 
 /** Explicit inspected H4 contracts; computes no replacement geometry of its own. */
 internal class P0ContentHost(loader: ClassLoader) {
+    val heightInputs = P0HeightInputGuard()
     val access = HostAccess()
     val nssl = loader.loadClass(P0ContentCaller.NSSL)
     val calculator = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackSizeCalculator")
+    val contentView = loader.loadClass("com.android.systemui.statusbar.notification.row.NotificationContentView")
+    private val visibleChild = contentView.getDeclaredMethod("getViewForVisibleType", Int::class.javaPrimitiveType).apply { isAccessible = true }
+    private val aod = loader.loadClass("com.android.systemui.statusbar.notification.fullaod.NotifiFullAodController")
+    private val aodAnimating = aod.getDeclaredField("mIsAnimating").apply { isAccessible = true }
+    private val aodDark = aod.getDeclaredField("mDarkMode").apply { isAccessible = true }
+    /** Only read primitive View state; do not invoke another height getter or measure. */
+    fun beginHeightInput(layout: Any, index: Int): View? {
+        if (!heightInputs.active || index != 0) return null
+        val child = visibleChild.invoke(layout, index) as View
+        if (child.height > 0 || child.isLaidOut) return null
+        val injector = access.field(layout, "mInjector")
+        return child.takeIf { P0HeightInputGuard.aodFallback(index, child.height, child.isLaidOut,
+            access.nullableField(injector, "notifiFullAodController") != null,
+            aodAnimating.getBoolean(null), aodDark.getBoolean(null)) }
+    }
+    fun endHeightInput(child: View?, original: Any?, completed: Boolean) {
+        if (child == null) return
+        if (!completed) heightInputs.reject(P0HeightInputGuard.UNVERIFIED)
+        else if (child.measuredHeight == View.MEASURED_SIZE_MASK &&
+            (original as? Number)?.toInt() == View.MEASURED_SIZE_MASK)
+            heightInputs.reject(P0HeightInputGuard.AOD_MEASURED_MASK)
+    }
     private val expandable = loader.loadClass("com.android.systemui.statusbar.notification.row.ExpandableView")
     private val methodCache = mutableMapOf<Pair<Class<*>, String>, Method>()
     private val min = expandable.getMethod("getMinHeight", Boolean::class.javaPrimitiveType)
@@ -46,6 +69,10 @@ internal class P0ContentHost(loader: ClassLoader) {
             .firstOrNull { showable.invoke(calc, it, lock) == true }
     }
     fun snapshot(stack: ViewGroup): P0ContentPolicy.Snapshot {
+        val checked = heightInputs.check { snapshotInputs(stack) }
+        return checked.value.copy(inputIssue = checked.issue)
+    }
+    private fun snapshotInputs(stack: ViewGroup): P0ContentPolicy.Snapshot {
         val calc = calc(stack)
         val lock = invoke(calc, "onLockscreen") as Boolean
         val all = (0 until stack.childCount).map { stack.getChildAt(it) }
@@ -69,6 +96,10 @@ internal class P0ContentHost(loader: ClassLoader) {
         return P0ContentPolicy.Snapshot(rows, globals)
     }
     fun full(calc: Any, stack: Any, shelf: Float): P0ContentPolicy.Full {
+        val checked = heightInputs.check { fullInputs(calc, stack, shelf) }
+        return checked.value.copy(inputIssue = checked.issue)
+    }
+    private fun fullInputs(calc: Any, stack: Any, shelf: Float): P0ContentPolicy.Full {
         val seq = requireNotNull(sequence.invoke(calc, stack, shelf))
         val iterator = invoke(seq, "iterator") as Iterator<*>
         return P0ContentPolicy.full(iterator, { item ->
