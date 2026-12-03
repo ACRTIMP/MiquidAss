@@ -40,11 +40,27 @@
 
 ## Build
 
-GitHub Actions verification passed for code commit `a53b354`:
-[tests, lint, debug APK assembly and module packaging checks](https://github.com/ACRTIMP/MiquidAss/actions/runs/46151695447).
-That result covers alpha01. Alpha08 adds the source-handoff correction and retains diagnostics;
-its workflow result must be checked separately.
-Device behavior remains unverified.
+GitHub Actions verification passed for code commit `6e80b6d`:
+[default stage0 build](https://github.com/ACRTIMP/MiquidAss/actions/runs/47121693867) and
+[P0 stage3 experiment](https://github.com/ACRTIMP/MiquidAss/actions/runs/47121693744).
+The experiment artifact is `MiquidAss-p0-stage3.apk`, version
+`0.1.0-alpha16-p0-stage3-diag8` (versionCode 16). The default build uses stage0;
+it does not enable the experimental A/F/W scroll implementation.
+
+Stage3 lockscreen LIST scrolling and safe-bottom stacking were tested on
+24129PN74C / dada (SDK 37). This is device-specific coverage, not a general
+compatibility guarantee. Media/focus dynamic height changes and all group
+expansion paths remain incompletely covered.
+
+The separate alpha14 wallpaper fix passed 3/3 tests for the first AOD after
+restarting SystemUI while unlocked, with the fix enabled. Normal unlock/relock
+used the host path correctly. Three cold boots also displayed wallpaper, but
+used the host's direct `true` path; the alpha14 fallback was not exercised there.
+
+Module configuration changes require a SystemUI restart. The top-down binding
+applies to LIST; STACK and NUMBER retain the host placement. The host reads
+`Settings.System.default_keyguard_notif_state` (`1=LIST`, `2=STACK`, `3=NUMBER`),
+not the same-named Secure setting.
 
 GitHub Actions runs architecture checks, JVM tests, Android lint, and debug APK assembly.
 It uploads the APK and reports; no signing secrets or installation commands are required.
