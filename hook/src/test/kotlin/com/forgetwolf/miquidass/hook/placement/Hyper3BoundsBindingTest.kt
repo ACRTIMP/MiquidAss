@@ -9,85 +9,93 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Hyper3BoundsBindingTest {
-    private data class Bounds(@JvmField val top: Float, @JvmField val bottom: Float, val animated: Boolean = false)
+    private data class Bounds(@JvmField val top: Float, @JvmField val bottom: Float,
+        @JvmField val isAnimated: Boolean = false)
     private enum class Mode { LIST, STACK, NUMBER }
 
-    @Test fun reconnectsOriginalClockBoundsAndRetainsTheirBottomAndAnimation() = runBlocking {
+    @Test fun bottomUpdatesPublishWithoutClockChangesAndRestoreHostOutsideList() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val system = MutableStateFlow(Bounds(1602f, 1878f))
-            val source = MutableStateFlow(Bounds(719f, 1800f, true))
+            val source = MutableStateFlow(Bounds(719f, 2605f, true))
+            val bottom = MutableStateFlow(1889f)
             val showing = MutableStateFlow(true)
             val mode = MutableStateFlow(Mode.LIST)
-            val failures = mutableListOf<Throwable>()
             val binding = Hyper3BoundsBinding(HostFlows(javaClass.classLoader!!), HostAccess(),
-                onFailure = { _, error -> failures += error })
+                { _, error -> throw error })
             @Suppress("UNCHECKED_CAST")
-            val state = binding.bind(system, source, showing, mode, scope) as StateFlow<Bounds>
-            suspend fun awaitValue(value: Bounds) = withTimeout(3000) { state.first { it == value } }
-            assertSame(source.value, awaitValue(source.value))
-            assertSame(source.value, binding.activeBounds())
-            // Media/fingerprint/theme geometry is host-provided, not replaced with H4 bottom.
-            repeat(3) {
-                source.value = Bounds(719f + it * 100, 1800f - it * 20, it % 2 == 0)
-                assertSame(source.value, awaitValue(source.value))
-                assertSame(state.value, binding.activeBounds())
+            val state = binding.bind(system, source, showing, mode, bottom, scope) as StateFlow<Bounds>
+            suspend fun expect(value: Bounds) {
+                assertEquals(value, withTimeout(3000) { state.first { it == value } })
             }
-            // There is intentionally no wake/AOD gate changing the origin during scaling.
-            mode.value = Mode.STACK
-            assertSame(system.value, awaitValue(system.value))
-            assertNull(binding.activeBounds())
-            mode.value = Mode.NUMBER
-            yield()
-            assertNull(binding.activeBounds())
+            expect(Bounds(719f, 1889f, true))
+            assertEquals(state.value, binding.activeBounds())
+            assertSame(state.value, binding.activeBounds())
+            bottom.value = 1800f
+            expect(Bounds(719f, 1800f, true))
+            source.value = Bounds(800f, 2605f, false)
+            expect(Bounds(800f, 1800f, false))
+            for (invalid in listOf(0f, 800f, 700f, Float.NaN, Float.POSITIVE_INFINITY)) {
+                bottom.value = invalid
+                expect(system.value)
+                assertNull(binding.activeBounds())
+            }
+            bottom.value = 1900f
+            expect(Bounds(800f, 1900f))
+            for (other in listOf(Mode.STACK, Mode.NUMBER)) {
+                mode.value = other
+                expect(system.value)
+                assertNull(binding.activeBounds())
+            }
             mode.value = Mode.LIST
-            awaitValue(source.value)
+            expect(Bounds(800f, 1900f))
             showing.value = false
-            assertSame(system.value, awaitValue(system.value))
+            expect(system.value)
             assertNull(binding.activeBounds())
             showing.value = true
-            awaitValue(source.value)
-            source.value = Bounds(Float.NaN, 1800f)
-            assertSame(system.value, awaitValue(system.value))
+            expect(Bounds(800f, 1900f))
+            source.value = Bounds(Float.NaN, 2605f)
+            expect(system.value)
             assertNull(binding.activeBounds())
-            assertTrue(failures.toString(), failures.isEmpty())
-        } finally {
-            scope.cancel()
-        }
+        } finally { scope.cancel() }
     }
 
-    @Test fun freshSelectionWorksBeforeCollectionAndEqualValueModeChanges() {
+    @Test fun freshSelectionUsesCurrentOwnerBeforeCollection() {
         val access = HostAccess()
-        val flow = HostFlows(javaClass.classLoader!!)
-        val first = Hyper3BoundsBinding(flow, access, { _, error -> throw error })
-        val second = Hyper3BoundsBinding(flow, access, { _, error -> throw error })
-        val source = MutableStateFlow(Bounds(700f, 2000f))
+        val flows = HostFlows(javaClass.classLoader!!)
+        val first = Hyper3BoundsBinding(flows, access, { _, e -> throw e })
+        val second = Hyper3BoundsBinding(flows, access, { _, e -> throw e })
+        val bottom = MutableStateFlow(1800f)
         val mode = MutableStateFlow(Mode.LIST)
-        first.prepare(source, MutableStateFlow(true), mode)
-        second.prepare(MutableStateFlow(Bounds(900f, 2200f)), MutableStateFlow(true), MutableStateFlow(Mode.LIST))
-        assertEquals(700f, access.number(first.activeBounds()!!, "top"))
+        first.prepare(MutableStateFlow(Bounds(700f, 2605f)), MutableStateFlow(true), mode, bottom)
+        second.prepare(MutableStateFlow(Bounds(900f, 2605f)), MutableStateFlow(true),
+            MutableStateFlow(Mode.LIST), MutableStateFlow(2000f))
+        assertEquals(Bounds(700f, 1800f), first.activeBounds())
+        val previous = first.activeBounds()
+        assertSame(previous, first.activeBounds())
+        bottom.value = 1700f
+        assertNotSame(previous, first.activeBounds())
+        assertEquals(Bounds(700f, 1700f), first.activeBounds())
+        assertEquals(Bounds(900f, 2000f), second.activeBounds())
         mode.value = Mode.NUMBER
         assertNull(first.activeBounds())
-        assertEquals(900f, access.number(second.activeBounds()!!, "top"))
-        mode.value = Mode.LIST
-        source.value = Bounds(800f, 2100f)
-        assertEquals(800f, access.number(first.activeBounds()!!, "top"))
+        assertNotNull(second.activeBounds())
     }
 
-    @Test fun sessionFailurePublishesNativeWithoutAnotherGeometryEvent() = runBlocking {
+    @Test fun failurePublishesEachOriginalHostFlowWithoutAnotherGeometryEvent() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val system = MutableStateFlow(Bounds(1600f, 1900f))
-            val binding = Hyper3BoundsBinding(HostFlows(javaClass.classLoader!!), HostAccess(), { _, error -> throw error })
+            val binding = Hyper3BoundsBinding(HostFlows(javaClass.classLoader!!), HostAccess(), { _, e -> throw e })
             @Suppress("UNCHECKED_CAST")
-            val state = binding.bind(system, MutableStateFlow(Bounds(700f, 2000f)),
-                MutableStateFlow(true), MutableStateFlow(Mode.LIST), scope) as StateFlow<Bounds>
+            val state = binding.bind(system, MutableStateFlow(Bounds(700f, 2605f)),
+                MutableStateFlow(true), MutableStateFlow(Mode.LIST), MutableStateFlow(1800f), scope) as StateFlow<Bounds>
             withTimeout(3000) { state.first { it.top == 700f } }
             val otherSystem = MutableStateFlow(Bounds(1700f, 1950f))
             @Suppress("UNCHECKED_CAST")
-            val other = binding.bind(otherSystem, MutableStateFlow(Bounds(700f, 2000f)),
-                MutableStateFlow(true), MutableStateFlow(Mode.LIST), scope) as StateFlow<Bounds>
-            withTimeout(3000) { other.first { it.top == 700f } }
+            val other = binding.bind(otherSystem, MutableStateFlow(Bounds(800f, 2605f)),
+                MutableStateFlow(true), MutableStateFlow(Mode.LIST), MutableStateFlow(1850f), scope) as StateFlow<Bounds>
+            withTimeout(3000) { other.first { it.top == 800f } }
             binding.invalidate()
             assertNull(binding.activeBounds())
             assertEquals(system.value, withTimeout(3000) { state.first { it == system.value } })

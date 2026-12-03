@@ -13,16 +13,38 @@ class Hyper3BoundsBinding(
     private var inputs: List<Any>? = null
     private val failureSignals = mutableListOf<Any>()
     @Volatile private var failed = false
+    private var composedSource: Any? = null
+    private var composedBottom = Float.NaN
+    private var composedBounds: Any? = null
 
-    fun prepare(source: Any, showing: Any, mode: Any) { inputs = listOf(source, showing, mode) }
+    fun prepare(source: Any, showing: Any, mode: Any, safeBottom: Any) {
+        inputs = listOf(source, showing, mode, safeBottom)
+    }
 
-    fun bind(system: Any, source: Any, showing: Any, mode: Any, scope: Any): Any {
-        prepare(source, showing, mode)
+    /** Retained clock top and animation, with the current owner's H4 effective bottom. */
+    @Synchronized private fun compose(source: Any, bottom: Any): Any? {
+        val top = access.number(source, "top")
+        val end = (bottom as Number).toFloat()
+        if (!top.isFinite() || top <= 0f || !end.isFinite() || end <= top) return null
+        // Event adapters use bounds identity to reject a changed selection mid-call.
+        // Host bounds are immutable; reuse only while both current inputs still match.
+        if (source === composedSource && end == composedBottom) return composedBounds
+        val result = source.javaClass.getDeclaredConstructor(Float::class.javaPrimitiveType,
+            Float::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            .newInstance(top, end, access.field(source, "isAnimated"))
+        composedSource = source
+        composedBottom = end
+        composedBounds = result
+        return result
+    }
+
+    fun bind(system: Any, source: Any, showing: Any, mode: Any, safeBottom: Any, scope: Any): Any {
+        prepare(source, showing, mode, safeBottom)
         fun select(values: List<Any?>): Any {
             val baseline = requireNotNull(values[0])
             if (failed) return baseline
             return try {
-                val oldBounds = requireNotNull(values[1])
+                val oldBounds = values[1] ?: return baseline
                 val top = access.number(oldBounds, "top")
                 val bottom = access.number(oldBounds, "bottom")
                 val enabled = canSelect() && values[2] == true && (values[3] as? Enum<*>)?.name == "LIST" &&
@@ -40,8 +62,16 @@ class Hyper3BoundsBinding(
             }
         }
         val failure = synchronized(failureSignals) { flows.mutableState(failed).also { failureSignals.add(it) } }
-        val input = listOf(system, source, showing, mode, failure)
-        val state = flows.stateIn(flows.combine(input, ::select), scope, select(input.map(access::value)))
+        // Keep the host's combine arities (3..5); bottom updates publish even if top is unchanged.
+        val geometry = flows.combine(listOf(source, safeBottom, showing)) { values ->
+            try {
+                if (values[2] == true) compose(requireNotNull(values[0]), requireNotNull(values[1])) else null
+            } catch (error: Exception) { invalidate(); onFailure("hyper3.bounds-compose", error); null }
+            catch (error: LinkageError) { invalidate(); onFailure("hyper3.bounds-compose-link", error); null }
+        }
+        val input = listOf(system, geometry, showing, mode, failure)
+        val initial = select(listOf(access.value(system), activeBounds(), access.value(showing), access.value(mode), failed))
+        val state = flows.stateIn(flows.combine(input, ::select), scope, initial)
         return state
     }
 
@@ -50,11 +80,9 @@ class Hyper3BoundsBinding(
         if (failed) return null
         val current = inputs ?: return null
         return try {
-            val bounds = access.value(current[0])
-            val top = access.number(bounds, "top")
-            val bottom = access.number(bounds, "bottom")
-            if (canSelect() && access.value(current[1]) == true && (access.value(current[2]) as? Enum<*>)?.name == "LIST" &&
-                top.isFinite() && bottom.isFinite() && top > 0f && bottom > top) bounds else null
+            if (!canSelect() || access.value(current[1]) != true ||
+                (access.value(current[2]) as? Enum<*>)?.name != "LIST") null
+            else compose(access.value(current[0]), access.value(current[3]))
         } catch (error: Exception) { invalidate(); onFailure("hyper3.bounds-read", error); null }
         catch (error: LinkageError) { invalidate(); onFailure("hyper3.bounds-read-link", error); null }
     }

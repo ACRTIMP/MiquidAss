@@ -69,6 +69,8 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 Log.i("MiquidAssPlacement", "owner=${System.identityHashCode(owner)} $value")
             }
             fun fail(error: Throwable) { if (failed) return; failed = true; ready = false; bounds.invalidate(); report("failed=${error.javaClass.simpleName}"); engine.failure("hyper3.owner", error) }
+            val repository = access.lazy(access.field(owner, "keyguardRepository"))
+            val safeBottom = access.call(repository, "getNotificationBottomOnKeyguard")
             val bounds = Hyper3BoundsBinding(flows, access, { _, error -> fail(error) }, canSelect = ::configured)
             fun configured(): Boolean {
                 if (failed || access.value(showing) != true || (access.value(mode) as? Enum<*>)?.name != "LIST") return false
@@ -83,10 +85,9 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 requireNotNull(stateType.getField("NUMBER").get(null)), ::configured,
                 { report("configured=LIST state=LIST normalized=NUMBER") }, ::fail)
             init {
-                val repository = access.lazy(access.field(owner, "keyguardRepository"))
                 val keyguard = access.lazy(access.field(repository, "keyguardInteractor"))
                 val source = access.value(access.field(keyguard, "notificationContainerBounds\$delegate"))
-                bounds.prepare(source, showing, mode)
+                bounds.prepare(source, showing, mode, safeBottom)
             }
         }
         val owners = java.util.IdentityHashMap<Any, Session>()
@@ -117,7 +118,7 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                             access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") == false
                         val top = access.number(bounds, "top")
                         val bottom = access.number(bounds, "bottom")
-                        current.report("refactor=${System.identityHashCode(current.refactor)} nssl=${System.identityHashCode(current.stack)} configured=LIST active=true origin=$top target=$top bottom=$bottom ordinary=$ordinary")
+                        current.report("refactor=${System.identityHashCode(current.refactor)} nssl=${System.identityHashCode(current.stack)} configured=LIST active=true origin=$top target=$top bottom=$bottom bottomSource=H4 ordinary=$ordinary")
                         Hyper3GeometryAdapter.Geometry(top, bottom, ordinary)
                     }
                 } catch (error: Exception) { current.fail(error); null }
@@ -227,9 +228,9 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
                 val viewModel = access.lazy(access.field(miui, "notifContainerViewModel"))
                 val current = session(viewModel)
                 val source = access.value(access.field(keyguard, "notificationContainerBounds\$delegate"))
-                val result = current.bounds.bind(requireNotNull(original), source, current.showing, current.mode,
+                val result = current.bounds.bind(requireNotNull(original), source, current.showing, current.mode, current.safeBottom,
                     access.field(owner, "scope"))
-                engine.log("hyper3: clock bounds and translated capacity connected; LIST only")
+                engine.log("hyper3: dynamic clock top + H4 safe bottom and translated capacity connected; LIST only")
                 result
             }
             replace(position, "static-padding") { chain ->
