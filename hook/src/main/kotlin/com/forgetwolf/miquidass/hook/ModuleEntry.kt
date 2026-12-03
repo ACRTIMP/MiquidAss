@@ -15,6 +15,7 @@ import com.forgetwolf.miquidass.hook.cards.Hyper3NativeCardHook
 import com.forgetwolf.miquidass.hook.scroll.KeyguardScrollHook
 import com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook
 import com.forgetwolf.miquidass.hook.scroll.p0.P0ContentHook
+import com.forgetwolf.miquidass.hook.scroll.expand.ExpandVisibilityHook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
@@ -30,6 +31,7 @@ class ModuleEntry : XposedModule() {
     private var disableScroll: AutoCloseable? = null
     private var nativeCards: AutoCloseable? = null
     private var p0Experiment: AutoCloseable? = null
+    private var expandVisibility: AutoCloseable? = null
 
     override fun onPackageReady(param: PackageReadyParam) {
         if (initialized || !param.isFirstPackage || param.packageName != "com.android.systemui") return
@@ -65,6 +67,12 @@ class ModuleEntry : XposedModule() {
                 }
                 engine.log("p0 stage=${BuildConfig.P0_STAGE} enabledComponents=${if (p0Experiment == null) "none" else if (BuildConfig.P0_STAGE == 3) "AFW" else if (BuildConfig.P0_STAGE == 2) "AF" else "A"} " +
                     "installed=${p0Experiment != null} wProbeOnly=${BuildConfig.P0_STAGE == 2} wApplied=false")
+                if (BuildConfig.P0_STAGE == 3 && p0Experiment != null && !snapshot.disableKeyguardScroll) {
+                    try { expandVisibility = ExpandVisibilityHook(engine, placement::keyguardOwner).install(param.classLoader) }
+                    catch (error: Exception) { engine.failure("expand.initialize", error) }
+                    catch (error: LinkageError) { engine.failure("expand.link", error) }
+                    engine.log("expand stage=3 installed=${expandVisibility != null}; user-arrow-only")
+                }
                 // Separate transaction: optional observation cannot roll back placement hooks.
                 android.util.Log.i("MiquidAssDiag", "alpha16 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }

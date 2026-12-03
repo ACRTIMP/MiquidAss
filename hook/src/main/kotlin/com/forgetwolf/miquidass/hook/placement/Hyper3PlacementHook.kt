@@ -20,6 +20,9 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
     private val access = HostAccess()
     data class P0Scope(val session: Any, val eligible: Boolean)
     private var p0Scope: (Any) -> P0Scope? = { null }
+    private var selectedOwner: (Any) -> KeyguardPlacementOwner? = { null }
+    /** Existing placement session only; used by optional Stage3 event adapters. */
+    internal fun keyguardOwner(stack: Any): KeyguardPlacementOwner? = selectedOwner(stack)
     /** Read-only view of the existing owner and geometry; never creates a placement session. */
     fun p0Scope(stack: Any): P0Scope? = p0Scope.invoke(stack)
 
@@ -331,8 +334,10 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
         }
         val topEvents = installed?.let { TopEventTargetAdapter(engine, access).install(loader, ::eventOwner) }
         val flings = installed?.let { FlingTargetAdapter(engine, access).install(loader, ::eventOwner) }
+        if (installed != null) selectedOwner = ::eventOwner
         return installed?.let { handles -> AutoCloseable {
             p0Scope = { null }
+            selectedOwner = { null }
             flings?.close()
             topEvents?.close()
             handles.close()
