@@ -10,6 +10,7 @@ import com.forgetwolf.miquidass.hook.placement.port.Hyper3CountSource
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3StateSource
 import com.forgetwolf.miquidass.hook.placement.port.Hyper3GeometryAdapter
 import com.forgetwolf.miquidass.hook.placement.port.H3RowRestoration
+import com.forgetwolf.miquidass.hook.placement.port.TopEventTargetAdapter
 import android.util.Log
 import android.view.View
 
@@ -258,8 +259,22 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             // scroll protection and lifecycle notifications. The position/strategy adapters
             // above supply their existing geometry inputs; do not replace their lifecycle.
         }
+        val topEvents = installed?.let {
+            TopEventTargetAdapter(engine, access).install(loader) { refactor ->
+                // No new session is manufactured by an event callback.
+                lookup(refactor)?.let { current ->
+                    val selected = current.bounds.activeBounds()
+                    if (!current.ready || current.failed || selected == null ||
+                        geometry.snapshot(current.owner)?.ordinaryKeyguard != true) null
+                    else TopEventTargetAdapter.Owner(current.owner, current.refactor, current.stack, selected,
+                        { lookup(refactor) === current && current.ready && !current.failed &&
+                            current.configured() && current.bounds.activeBounds() === selected }, current::report)
+                }
+            }
+        }
         return installed?.let { handles -> AutoCloseable {
             p0Scope = { null }
+            topEvents?.close()
             handles.close()
             synchronized(owners) { owners.values.toSet().forEach { it.bounds.invalidate() }; owners.clear() }
             countOwners.remove()
