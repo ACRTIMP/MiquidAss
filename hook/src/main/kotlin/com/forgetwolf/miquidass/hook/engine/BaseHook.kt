@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class BaseHook(private val module: XposedModule) {
     data class Replacement(val value: Any?)
+    data class ArgumentScope<T>(val arguments: Array<Any?>?, val state: T)
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
     fun log(message: String) = module.log(Log.INFO, "MiquidAss", message)
@@ -77,6 +78,21 @@ class BaseHook(private val module: XposedModule) {
                 }
                 // The host executes exactly once, and its exceptions are not retried.
                 if (args == null) chain.proceed() else chain.proceed(args)
+            }
+            handles += handle
+        }
+
+        /** Paired argument adaptation around one host call, including void methods/constructors. */
+        fun <T> scopedArguments(target: Executable, suffix: String,
+                                enter: (XposedInterface.Chain) -> ArgumentScope<T>,
+                                leave: (XposedInterface.Chain, T?, Boolean) -> Unit) {
+            val handle = module.hook(target).setId("miquidass.$id.$suffix").intercept { chain ->
+                var arguments: Array<Any?>? = null
+                ScopedInvocation.run({ enter(chain).also { arguments = it.arguments }.state },
+                    { val selected = arguments; if (selected == null) chain.proceed() else chain.proceed(selected) },
+                    { _, original -> original },
+                    { context, completed -> leave(chain, context, completed) },
+                    { phase, error -> failure("$id.$suffix.$phase", error) })
             }
             handles += handle
         }

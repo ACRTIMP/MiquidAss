@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScopedInvocationTest {
+    @Test fun voidOriginalStillProceedsAndCleansUpExactlyOnce() {
+        var calls = 0; var leaves = 0
+        val value = ScopedInvocation.run({ "frame" }, { calls++; null }, { _, original -> original },
+            { _, completed -> assertTrue(completed); leaves++ }, { _, _ -> fail() })
+        assertNull(value); assertEquals(1, calls); assertEquals(1, leaves)
+    }
     @Test fun successfulReplacementStillProceedsOnceAndLeavesOnce() {
         var calls = 0; var leaves = 0
         val value = ScopedInvocation.run({ "frame" }, { calls++; 10 }, { c, v -> assertEquals("frame", c); (v as Int) + 2 },
