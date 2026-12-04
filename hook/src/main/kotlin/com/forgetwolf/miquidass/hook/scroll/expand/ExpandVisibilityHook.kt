@@ -9,7 +9,13 @@ import com.forgetwolf.miquidass.hook.placement.port.KeyguardPlacementOwner
 import com.forgetwolf.miquidass.hook.placement.port.KeyguardPlacementScope
 import java.util.IdentityHashMap
 
-/** Explicit arrow expansion only. One host completion callback, one scoped native scrollTo. */
+/**
+ * Explicit arrow expansion only. One host completion callback, one scoped native scrollTo.
+ *
+ * Paused 2026-12-04: not installed by ModuleEntry. With the module disabled, HyperOS 4 keyguard
+ * does not scroll after expanding a row, so this post-expand scroll is non-native. Kept for a
+ * future, separately approved approach; see docs/scrollanime.md.
+ */
 internal class ExpandVisibilityHook(private val engine: BaseHook,
                                     private val owner: (Any) -> KeyguardPlacementOwner?) {
     private val access = HostAccess()

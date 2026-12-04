@@ -13,7 +13,7 @@ internal data class KeyguardPlacementOwner(
 
 /** Shared synchronous phase checks. No lifecycle writes, timers or collected event caches. */
 internal class KeyguardPlacementScope(private val access: HostAccess) {
-    fun rejection(current: KeyguardPlacementOwner, fling: Boolean = false): String? {
+    fun rejection(current: KeyguardPlacementOwner, fling: Boolean = false, allowDozeTransition: Boolean = false): String? {
         if (Looper.myLooper() != Looper.getMainLooper()) return "not-main"
         val stack = current.stack as? View ?: return "not-view"
         if (access.lazy(access.field(current.refactor, "nssl")) !== stack ||
@@ -21,8 +21,8 @@ internal class KeyguardPlacementScope(private val access: HostAccess) {
         val ambient = access.field(stack, "mAmbientState")
         if (!stack.isAttachedToWindow || !stack.isShown || stack.display?.state != Display.STATE_ON) return "screen"
         if (access.field(ambient, "mStatusBarState") != 1) return "not-keyguard"
-        if (access.field(ambient, "mDozing") != false || access.number(ambient, "mDozeAmount") != 0f ||
-            access.number(ambient, "mHideAmount") != 0f) return "doze-transition"
+        if (!allowDozeTransition && (access.field(ambient, "mDozing") != false || access.number(ambient, "mDozeAmount") != 0f ||
+            access.number(ambient, "mHideAmount") != 0f)) return "doze-transition"
         if (access.number(ambient, "mFractionToShade") != 0f || access.field(ambient, "mIsClosing") != false)
             return "shade-transition"
         // Special notifications over an occluding shortcut; ordinary keyguard has false here.

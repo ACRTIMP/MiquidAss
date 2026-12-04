@@ -15,7 +15,8 @@ import com.forgetwolf.miquidass.hook.cards.Hyper3NativeCardHook
 import com.forgetwolf.miquidass.hook.scroll.KeyguardScrollHook
 import com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook
 import com.forgetwolf.miquidass.hook.scroll.p0.P0ContentHook
-import com.forgetwolf.miquidass.hook.scroll.expand.ExpandVisibilityHook
+// Paused with the expand auto-scroll feature; see the install block below.
+// import com.forgetwolf.miquidass.hook.scroll.expand.ExpandVisibilityHook
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
@@ -67,12 +68,16 @@ class ModuleEntry : XposedModule() {
                 }
                 engine.log("p0 stage=${BuildConfig.P0_STAGE} enabledComponents=${if (p0Experiment == null) "none" else if (BuildConfig.P0_STAGE == 3) "AFW" else if (BuildConfig.P0_STAGE == 2) "AF" else "A"} " +
                     "installed=${p0Experiment != null} wProbeOnly=${BuildConfig.P0_STAGE == 2} wApplied=false")
-                if (BuildConfig.P0_STAGE == 3 && p0Experiment != null && !snapshot.disableKeyguardScroll) {
-                    try { expandVisibility = ExpandVisibilityHook(engine, placement::keyguardOwner).install(param.classLoader) }
-                    catch (error: Exception) { engine.failure("expand.initialize", error) }
-                    catch (error: LinkageError) { engine.failure("expand.link", error) }
-                    engine.log("expand stage=3 installed=${expandVisibility != null}; user-arrow-only")
-                }
+                // Paused 2026-12-04: with the module disabled, HyperOS 4 keyguard does not scroll
+                // the list after a row/group is expanded (matches the !onKeyguard guard in
+                // h4ass-dpsk.md 6.1). Keep the implementation for later, but do not install it
+                // so expansion stays in place like native.
+                // if (BuildConfig.P0_STAGE == 3 && p0Experiment != null && !snapshot.disableKeyguardScroll) {
+                //     try { expandVisibility = ExpandVisibilityHook(engine, placement::keyguardOwner).install(param.classLoader) }
+                //     catch (error: Exception) { engine.failure("expand.initialize", error) }
+                //     catch (error: LinkageError) { engine.failure("expand.link", error) }
+                // }
+                engine.log("expand stage=3 paused=1 installed=${expandVisibility != null}; native-keyguard-has-no-expand-scroll")
                 // Separate transaction: optional observation cannot roll back placement hooks.
                 android.util.Log.i("MiquidAssDiag", "alpha16 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }

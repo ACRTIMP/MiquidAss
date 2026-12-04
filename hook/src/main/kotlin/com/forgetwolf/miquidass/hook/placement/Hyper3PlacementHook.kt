@@ -12,6 +12,8 @@ import com.forgetwolf.miquidass.hook.placement.port.Hyper3GeometryAdapter
 import com.forgetwolf.miquidass.hook.placement.port.TopEventTargetAdapter
 import com.forgetwolf.miquidass.hook.placement.port.FlingTargetAdapter
 import com.forgetwolf.miquidass.hook.placement.port.KeyguardPlacementOwner
+import com.forgetwolf.miquidass.hook.placement.port.ListRefreshTargetPolicy
+import com.forgetwolf.miquidass.hook.placement.port.NormalAodTargetAdapter
 import android.util.Log
 import android.view.View
 
@@ -43,6 +45,7 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             Any::class.java, Any::class.java)
         listOf("f\$0", "f\$1", "f\$2").forEach { factory.getDeclaredField(it) }
         info.getDeclaredField("isNotifEmpty")
+        info.getDeclaredField("nsslTopYPositionWithoutOverScroll")
         val flows = HostFlows(loader)
         val stateMap = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel\$currentsStackState_delegate\$lambda\$38\$\$inlined\$map\$1")
         val collectorType = loader.loadClass("kotlinx.coroutines.flow.FlowCollector")
@@ -305,7 +308,19 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             }
             replace(change, "list-change") { chain ->
                 val current = refactorSession(access.field(requireNotNull(chain.thisObject), "view"))
-                geometry.target(current.owner)?.let { Replacement(it) }
+                geometry.origin(current.owner)?.let { top ->
+                    // Retain H4's no-add/remove browsing branch, including AOD height refreshes.
+                    // A real membership change keeps the existing top-down behavior this round.
+                    val removed = access.call(current.stack, "getChildrenToRemoveAnimated") as Collection<*>
+                    val added = access.call(current.refactor, "getChildrenToAddAnimated") as Collection<*>
+                    val oldTop = access.number(chain.getArg(0), "nsslTopYPositionWithoutOverScroll")
+                    val target = ListRefreshTargetPolicy.contentChange(top, oldTop,
+                        removed.isEmpty() && added.isEmpty(), access.field(chain.getArg(1), "isNotifEmpty") == true)
+                    target?.let {
+                        current.report("listRefresh target=$it origin=$top oldTop=$oldTop added=${added.size} removed=${removed.size}")
+                        Replacement(it)
+                    }
+                }
             }
             // H4 can internally choose STACK in full AOD even when configured LIST.
             // Keep that internal state, but use the same old origin. Configured STACK
@@ -323,21 +338,23 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             // scroll protection and lifecycle notifications. The position/strategy adapters
             // above supply their existing geometry inputs; do not replace their lifecycle.
         }
-        fun eventOwner(refactor: Any): KeyguardPlacementOwner? = lookup(refactor)?.let { current ->
+        fun eventOwner(refactor: Any, lifecycle: Boolean = false): KeyguardPlacementOwner? = lookup(refactor)?.let { current ->
             // No new session is manufactured by an event callback.
             val selected = current.bounds.activeBounds()
             if (!current.ready || current.failed || selected == null ||
-                geometry.snapshot(current.owner)?.ordinaryKeyguard != true) null
+                (!lifecycle && geometry.snapshot(current.owner)?.ordinaryKeyguard != true)) null
             else KeyguardPlacementOwner(current.owner, current.refactor, current.stack, selected,
                 { lookup(refactor) === current && current.ready && !current.failed &&
                     current.configured() && current.bounds.activeBounds() === selected }, current::report)
         }
-        val topEvents = installed?.let { TopEventTargetAdapter(engine, access).install(loader, ::eventOwner) }
-        val flings = installed?.let { FlingTargetAdapter(engine, access).install(loader, ::eventOwner) }
-        if (installed != null) selectedOwner = ::eventOwner
+        val topEvents = installed?.let { TopEventTargetAdapter(engine, access).install(loader) { eventOwner(it) } }
+        val flings = installed?.let { FlingTargetAdapter(engine, access).install(loader) { eventOwner(it) } }
+        val aodTargets = installed?.let { NormalAodTargetAdapter(engine, access).install(loader) { eventOwner(it, lifecycle = true) } }
+        if (installed != null) selectedOwner = { eventOwner(it) }
         return installed?.let { handles -> AutoCloseable {
             p0Scope = { null }
             selectedOwner = { null }
+            aodTargets?.close()
             flings?.close()
             topEvents?.close()
             handles.close()
