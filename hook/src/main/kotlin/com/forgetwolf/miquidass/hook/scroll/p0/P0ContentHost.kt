@@ -81,7 +81,10 @@ internal class P0ContentHost(loader: ClassLoader) {
             // Non-showable rows still participate in identity/visibility checks, not F summation.
             val values = if (show) listOf(view.visibility, number(view, "getHeightWithoutLockscreenConstraints"),
                 (min.invoke(view, true) as Number).toFloat(), number(view, "getIntrinsicHeight")) else listOf(view.visibility)
-            P0ContentPolicy.RowInput(view, show, values)
+            // isShowable excludes GONE, not INVISIBLE. Stacking toggles 0/4 without
+            // changing height inputs. Keep raw visibility for same-update F guards.
+            val windowValues = if (show && view.visibility in listOf(View.VISIBLE, View.INVISIBLE)) values.drop(1) else null
+            P0ContentPolicy.RowInput(view, show, values, windowValues)
         }
         val algorithm = access.field(stack, "mStackScrollAlgorithm")
         val shown = rows.filter { it.showable }

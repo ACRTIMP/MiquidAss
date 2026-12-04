@@ -6,6 +6,9 @@ import android.util.Log
 
 /** Stable fingerprints exclude association IDs; logging never determines the functional gate. */
 internal class P0Diagnostics(private val stage: Int) {
+    companion object {
+        fun revision(stage: Int): Int = if (stage == 3) 6 else if (stage == 2) 1 else 7
+    }
     private val previous = mutableMapOf<String, String>()
     private var suppressed = 0
     private val recorder = DiagnosticRecorder(if (stage >= 2) 900 else 1800) {
@@ -27,7 +30,7 @@ internal class P0Diagnostics(private val stage: Int) {
             recorder.record(event, "t=${SystemClock.elapsedRealtime()} pid=${Process.myPid()} " +
                 "sessionId=${link.session} budgetRound=${link.round ?: "unknown"} " +
                 "ssaCallId=${link.ssa ?: "unknown"} stackEndCallId=${link.stackEnd ?: "unknown"} updateCallId=${link.update ?: "unknown"} depth=${link.depth} " +
-                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=${if (stage == 3) 4 else if (stage == 2) 1 else 7} " +
+                "owner=${link.owner} nssl=${link.owner} thread=${Process.myTid()} stage=$stage diagRevision=${revision(stage)} " +
                 "enabledComponents=${if (stage == 3) "AFW" else if (stage == 2) "AF" else "A"} suppressed=$suppressed $detail")
         } catch (_: Exception) { /* Observation must not change behavior. */ }
         catch (_: LinkageError) { }

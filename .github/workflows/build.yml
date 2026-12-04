@@ -40,7 +40,7 @@ jobs:
       - name: Test, lint, and build
         run: |
           set -o pipefail
-          bash ./gradlew :core:test :hook:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace 2>&1 | tee build.log
+          bash ./gradlew -Pp0Trace=false :core:test :hook:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace 2>&1 | tee build.log
       - name: Summarize build failure
         if: failure()
         run: python3 tools/summarize_build.py

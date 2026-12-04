@@ -3,6 +3,8 @@ package com.forgetwolf.miquidass.hook.scroll.p0
 import android.os.Looper
 import android.view.ViewGroup
 import com.forgetwolf.miquidass.hook.diagnostics.P0Diagnostics
+import com.forgetwolf.miquidass.hook.diagnostics.P0MismatchTrace
+import com.forgetwolf.miquidass.hook.BuildConfig
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import io.github.libxposed.api.XposedInterface
 import java.util.IdentityHashMap
@@ -21,6 +23,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     private var nextUpdate = 0L
     private var nextProbe = 0L
     private var resumeReports = 0
+    private var contentReports = 0
+    private var errorReports = 0
     private class State(val token: Any) {
         val recovery = P0ContentRecovery()
         val refresh = P0ContentRefresh()
@@ -73,15 +77,30 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var budgetUpdate: Long? = null
         var windowVerified: Boolean? = null
         var capabilityRetained = false
+        var inputMismatch = "none"
     }
     private fun mainThread() = Looper.myLooper() === Looper.getMainLooper()
-    private fun reportResume(stack: ViewGroup, detail: String) {
-        if (resumeReports >= 24) return
-        resumeReports++
-        android.util.Log.i("MiquidAssP0Resume", "owner=${System.identityHashCode(stack)} $detail")
-        if (resumeReports == 24) android.util.Log.i("MiquidAssP0Resume", "capture-limit=24")
+    private fun reportResume(stack: ViewGroup, detail: String, content: Boolean = false): Boolean {
+        val count = if (content) contentReports else resumeReports
+        val limit = if (content) 24 else 48
+        if (count >= limit) return false
+        // Bound attempts even if Android logging itself fails.
+        if (content) contentReports++ else resumeReports++
+        return try {
+            android.util.Log.i("MiquidAssP0Resume", "pid=${android.os.Process.myPid()} diagRevision=${P0Diagnostics.revision(stage)} owner=${System.identityHashCode(stack)} $detail")
+            if (count + 1 == limit) android.util.Log.i("MiquidAssP0Resume", "event=diag.limit pid=${android.os.Process.myPid()} bucket=${if (content) "content" else "refresh"} capture-limit=$limit")
+            true
+        } catch (_: Exception) { false } catch (_: LinkageError) { false }
     }
-    private fun safe(block: () -> Unit) { try { block() } catch (_: Exception) { } catch (_: LinkageError) { } }
+    private fun reportError(error: Throwable, context: String) {
+        if (errorReports >= 8) return
+        errorReports++
+        try { android.util.Log.i("MiquidAssP0Resume", "event=guarded_error context=$context pid=${android.os.Process.myPid()} type=${error.javaClass.simpleName} count=$errorReports limit=8") }
+        catch (_: Exception) { } catch (_: LinkageError) { }
+    }
+    private fun safe(context: String = "auxiliary", block: () -> Unit) {
+        try { block() } catch (error: Exception) { reportError(error, context) } catch (error: LinkageError) { reportError(error, context) }
+    }
     private fun ready(stack: ViewGroup) = a.contentReadiness(stack)
     private fun state(stack: ViewGroup, r: P0StageOneHook.ContentReadiness): State {
         val old = states[stack]
@@ -196,7 +215,11 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             // Also proves the NSSL body has written this round's F before W is served.
             val snapshot = host.snapshot(p.stack)
             snapshot.inputIssue?.let { return miss("W_$it") }
-            if (!budget.canServe(snapshot, real, true, s.recovery.pending)) return miss("W_inputs_or_phase_changed")
+            budget.rejection(snapshot, real, true, s.recovery.pending, allowPresentationChange = f == null)?.let {
+                // Save the first differing input; emit outside the getter in finishWindow.
+                if (p.inputMismatch == "none") p.inputMismatch = it
+                return miss("W_inputs_or_phase_changed")
+            }
             p.candidate = budget.intrinsic; p.budgetUpdate = budget.updateId
             p.source = if (f != null) "direct_round_original_v" else "committed_original_v"
             p.applied = true; f?.let { it.wApplied++ }
@@ -439,7 +462,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     s.observeHostRestore(restored)
                 }
             }
-            if (windowEnabled) safe {
+            if (windowEnabled) safe("refresh_classification") {
                 val state = f.state ?: return@safe
                 val noExpansionNeeded = f.skip == "no_op" && f.sequenceComplete == true &&
                     f.collectionSame == true && f.inputsSame == true && f.originalV == f.fHeight &&
@@ -469,9 +492,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     f.applied -> "F_restore_pending"
                     else -> "V_${f.skip}"
                 }
-                if (state.lastContentMode != mode) {
-                    state.lastContentMode = mode
-                    reportResume(f.stack, "event=content mode=$mode update=${f.id} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified || noOpCommitted} wApplied=${f.wApplied > 0} resumePending=${state.refresh.requested} ${host.content(f.stack)}")
+                if (state.lastContentMode != mode && contentReports < 24) {
+                    if (reportResume(f.stack, "event=content mode=$mode update=${f.id} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified || noOpCommitted} wApplied=${f.wApplied > 0} resumePending=${state.refresh.requested} ${host.content(f.stack)}", content = true))
+                        state.lastContentMode = mode
                 }
             }
             safe { if (f.applied) geometry.schedule(f.stack, f.id, "content_update") }
@@ -590,10 +613,19 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                         p.directReads = if (decision.direct) 1 else 0
                     }
                     val r = ready(p.stack)
+                    if (windowEnabled && BuildConfig.P0_TRACE) {
+                        P0MismatchTrace.process.record(P0MismatchTrace.Sample(
+                            android.os.SystemClock.elapsedRealtime(), android.os.Process.myPid(),
+                            System.identityHashCode(p.stack), r?.sessionId, p.update?.id, p.id,
+                            p.update == null, p.miss, p.source, p.applied, p.inputMismatch,
+                            if (p.directReads > 0) "intrinsic" else p.entryBranch,
+                            p.update?.frozenVerified == true,
+                        )) { android.util.Log.i("MiquidAssP0Resume", it) }
+                    }
                     if (r != null) diag.record("p0.stackend", P0Diagnostics.Link(r.sessionId,
                         p.update?.takeIf { it.stack === p.stack }?.readiness?.round, null,
                         generateSequence(p) { it.parent }.count(), System.identityHashCode(p.stack), p.id, p.update?.id),
-                        "component=W wProbeOnly=${!windowEnabled} wApplied=${p.applied} wSource=${p.source} wMiss=${p.miss} wCapabilityVerified=${states[p.stack]?.capability == true} wCapabilityRetained=${p.capabilityRetained} budgetUpdateCallId=${p.budgetUpdate ?: "unknown"} independent=${p.update == null} wProbeHit=${p.actualReads > 0} wProbeCallerVerified=${p.callerVerified} wProbeCallerReason=${p.callerReason} getterHitCount=${p.actualReads} directGetterHitCount=${p.directReads} " +
+                        "component=W wProbeOnly=${!windowEnabled} wApplied=${p.applied} wSource=${p.source} wMiss=${p.miss} wInputMismatch=${p.inputMismatch} wCapabilityVerified=${states[p.stack]?.capability == true} wCapabilityRetained=${p.capabilityRetained} budgetUpdateCallId=${p.budgetUpdate ?: "unknown"} independent=${p.update == null} wProbeHit=${p.actualReads > 0} wProbeCallerVerified=${p.callerVerified} wProbeCallerReason=${p.callerReason} getterHitCount=${p.actualReads} directGetterHitCount=${p.directReads} " +
                         "wProbeValue=${p.candidate ?: "unknown"} getterRealValue=${p.real ?: "unknown"} windowVerified=${p.windowVerified ?: "unknown"} " +
                         "wBranch=${if (p.directReads > 0) "intrinsic" else p.entryBranch} wProbeBranch=${if (p.directReads > 0) "intrinsic" else p.entryBranch} branchObserved=${p.directReads > 0} " +
                         "branchSource=${if (p.directReads > 0) "actual_direct_getter" else "entry_conditions"} " +
@@ -618,7 +650,10 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 original // Stage2 remains read-only; stage3 only transforms a verified stackEnd read.
             }
         }?.let { handles ->
-            engine.log("p0 stage=$stage diagRevision=${if (windowEnabled) 5 else 1} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
+            safe("install_marker") {
+                android.util.Log.i("MiquidAssP0Resume", "event=installed pid=${android.os.Process.myPid()} stage=$stage diagRevision=${P0Diagnostics.revision(stage)} traceEnabled=${BuildConfig.P0_TRACE} traceRing=32 traceLimit=128 tag=MiquidAssP0Resume contentLimit=24 refreshLimit=48 errorLimit=8")
+            }
+            engine.log("p0 stage=$stage diagRevision=${P0Diagnostics.revision(stage)} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
             AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); frameworkCaches.remove(); states.clear() }
         }
     }

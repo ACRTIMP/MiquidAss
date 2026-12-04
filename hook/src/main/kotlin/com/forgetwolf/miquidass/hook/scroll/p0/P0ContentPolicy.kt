@@ -2,7 +2,9 @@ package com.forgetwolf.miquidass.hook.scroll.p0
 
 /** Pure stage2 decisions. None of these values writes a host field. */
 internal object P0ContentPolicy {
-    data class RowInput(val identity: Any, val showable: Boolean, val values: List<Any>)
+    /** values stay exact for F; windowValues omit only proven presentation-only inputs. */
+    data class RowInput(val identity: Any, val showable: Boolean, val values: List<Any>,
+                        val windowValues: List<Any>? = null)
     data class Snapshot(val rows: List<RowInput>, val globals: List<Any>, val inputIssue: String? = null) {
         fun collectionSame(other: Snapshot): Boolean {
             val a = rows.filter { it.showable }; val b = other.rows.filter { it.showable }

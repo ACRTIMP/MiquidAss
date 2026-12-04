@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 25
     env:
       P0_STAGE: ${{ inputs.p0Stage || '3' }}
+      P0_TRACE: ${{ github.ref_name == 'test' && (inputs.p0Stage == '3' || inputs.p0Stage == '') && 'true' || 'false' }}
     steps:
       - name: Validate selected stage
         run: |
@@ -46,7 +47,7 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/check_architecture.py
-          bash ./gradlew -Pp0Stage="$P0_STAGE" :core:test :hook:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace 2>&1 | tee p0-build.log
+          bash ./gradlew -Pp0Stage="$P0_STAGE" -Pp0Trace="$P0_TRACE" :core:test :hook:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace 2>&1 | tee p0-build.log
           python3 tools/check_apk.py app/build/outputs/apk/debug/app-debug.apk
           mkdir -p artifacts
           cp app/build/outputs/apk/debug/app-debug.apk artifacts/MiquidAss-p0-stage${{ env.P0_STAGE }}.apk

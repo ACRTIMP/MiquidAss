@@ -27,19 +27,42 @@ internal class P0WindowBudget(
     private class Row(row: P0ContentPolicy.RowInput) {
         val ref = WeakReference(row.identity)
         val showable = row.showable
-        val values = row.values.map(::capture)
-        fun matches(row: P0ContentPolicy.RowInput) = ref.get() === row.identity && showable == row.showable &&
-            values.size == row.values.size && values.indices.all { values[it].matches(row.values[it]) }
+        val projected = row.windowValues != null
+        val rawValues = row.values.map(::capture)
+        val windowValues = row.windowValues?.map(::capture)
+        fun mismatch(row: P0ContentPolicy.RowInput, allowPresentationChange: Boolean): String? {
+            if (ref.get() !== row.identity) return "identity"
+            if (showable != row.showable) return "showable"
+            if (projected != (row.windowValues != null)) return "projection"
+            val values = if (allowPresentationChange) windowValues ?: rawValues else rawValues
+            val current = if (allowPresentationChange) row.windowValues ?: row.values else row.values
+            if (values.size != current.size) return "value_count"
+            return values.indices.firstOrNull { !values[it].matches(current[it]) }?.let { "value_$it" }
+        }
     }
     private val rows = snapshot.rows.map(::Row)
     private val globals = snapshot.globals.map(::capture)
     private val validInputs = snapshot.inputIssue == null
-    fun matches(snapshot: P0ContentPolicy.Snapshot) = validInputs && snapshot.inputIssue == null && rows.size == snapshot.rows.size &&
-        rows.indices.all { rows[it].matches(snapshot.rows[it]) } && globals.size == snapshot.globals.size &&
-        globals.indices.all { globals[it].matches(snapshot.globals[it]) }
+    fun mismatch(snapshot: P0ContentPolicy.Snapshot, allowPresentationChange: Boolean = false): String? {
+        if (!validInputs || snapshot.inputIssue != null) return "input_issue"
+        if (rows.size != snapshot.rows.size) return "row_count"
+        rows.indices.forEach { i -> rows[i].mismatch(snapshot.rows[i], allowPresentationChange)?.let { return "row_${i}_$it" } }
+        if (globals.size != snapshot.globals.size) return "global_count"
+        return globals.indices.firstOrNull { !globals[it].matches(snapshot.globals[it]) }?.let { "global_$it" }
+    }
+    fun matches(snapshot: P0ContentPolicy.Snapshot, allowPresentationChange: Boolean = false) =
+        mismatch(snapshot, allowPresentationChange) == null
+
+    fun rejection(snapshot: P0ContentPolicy.Snapshot, real: Float, ready: Boolean, pending: Boolean,
+                  allowPresentationChange: Boolean = false): String? = when {
+        !ready -> "scope_unready"
+        pending -> "recovery_pending"
+        real != fullIntrinsic -> "intrinsic"
+        else -> mismatch(snapshot, allowPresentationChange)
+    }
 
     fun canServe(snapshot: P0ContentPolicy.Snapshot, real: Float, ready: Boolean, pending: Boolean): Boolean =
-        ready && !pending && real == fullIntrinsic && matches(snapshot)
+        rejection(snapshot, real, ready, pending) == null
 
     companion object {
         private fun capture(value: Any): Input = when (value) {

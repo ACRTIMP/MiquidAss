@@ -48,4 +48,36 @@ class P0WindowBudgetTest {
         assertFalse(budget.matches(initial.copy(rows = listOf(b, a))))
         assertFalse(budget.matches(initial.copy(rows = listOf(a, b.copy(values = listOf(1))))))
     }
+
+    private fun presented(visibility: Int, height: Float = 20f, show: Boolean = true) =
+        P0ContentPolicy.Snapshot(listOf(P0ContentPolicy.RowInput(row, show,
+            listOf(visibility, height, 10f, 20f),
+            if (show && visibility in listOf(0, 4)) listOf(height, 10f, 20f) else null)), listOf(owner))
+
+    @Test fun stackingVisibilityDoesNotInvalidateWindowButRawFCheckStaysStrict() {
+        val visible = presented(0); val invisible = presented(4)
+        val budget = P0WindowBudget(1L, 100f, 250f, visible)
+        assertTrue(budget.matches(invisible, allowPresentationChange = true))
+        assertFalse(budget.matches(invisible))
+        assertFalse(visible.inputsSame(invisible))
+        assertTrue(P0WindowBudget(2L, 100f, 250f, invisible).matches(visible, allowPresentationChange = true))
+    }
+
+    @Test fun projectionNeverHidesHeightEligibilityOrUnknownVisibilityChanges() {
+        val budget = P0WindowBudget(1L, 100f, 250f, presented(0))
+        assertEquals("row_0_value_0", budget.mismatch(presented(4, height = 21f), allowPresentationChange = true))
+        assertEquals("row_0_showable", budget.mismatch(presented(8, show = false)))
+        assertEquals("row_0_projection", budget.mismatch(presented(1)))
+        assertFalse(budget.matches(presented(0).copy(rows = listOf(presented(0).rows[0].copy(identity = Any())))))
+        assertFalse(budget.matches(presented(0).copy(globals = listOf(Any()))))
+    }
+
+    @Test fun rejectionDistinguishesPhaseActualIntrinsicAndSnapshot() {
+        val budget = P0WindowBudget(1L, 100f, 250f, presented(0))
+        assertEquals("scope_unready", budget.rejection(presented(0), 250f, false, false))
+        assertEquals("recovery_pending", budget.rejection(presented(0), 250f, true, true))
+        assertEquals("intrinsic", budget.rejection(presented(0), 100f, true, false))
+        assertEquals("global_0", budget.rejection(presented(0).copy(globals = listOf(Any())), 250f, true, false))
+        assertNull(budget.rejection(presented(4), 250f, true, false, allowPresentationChange = true))
+    }
 }
