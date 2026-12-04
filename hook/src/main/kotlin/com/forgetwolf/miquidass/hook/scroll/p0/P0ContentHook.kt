@@ -59,6 +59,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var scrim: Int? = null; var fHeight: Float? = null
         var wReads = 0; var wApplied = 0; var wMiss = false
         var frozenEnd: Float? = null
+        var frozenMode: P0FrozenWindow.Mode? = null
         var frozenVerified = false
         var contentVerified = false
         var windowBudget: P0WindowBudget? = null
@@ -140,9 +141,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         host.int(stack, "mMaxDisplayedNotifications") == -1 -> "viewport"
         else -> "intrinsic"
     }
-    /** Active lockscreen gestures only. Noninteractive/AOD exits still take the safe V path. */
-    private fun gestureFrozen(stack: ViewGroup, frame: Update? = null): Boolean {
-        if (host.int(stack, "mMaxDisplayedNotifications") == -1) return false
+    /** Mode alone never grants F: caller also checks A, session, inputs and commit proof. */
+    private fun frozenMode(stack: ViewGroup, frame: Update? = null): P0FrozenWindow.Mode? {
+        if (host.int(stack, "mMaxDisplayedNotifications") == -1) return null
         val ambient = host.ambient(stack)
         val injector = host.access.field(host.access.field(stack, "mController"), "mNsslControllerInjector")
         val interactive = host.access.field(injector, "isInteractive") == true
@@ -153,7 +154,11 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             it.interactive = interactive; it.swipingUp = swiping
             it.flinging = flinging; it.flingRequired = required
         }
-        return P0FrozenWindow.gesture(interactive, swiping, flinging, required)
+        return P0FrozenWindow.mode(interactive, swiping, flinging, required)
+    }
+    private fun frozenPhaseMatches(f: Update): Boolean {
+        val currentBranch = branch(f.stack)
+        return currentBranch == "skip" && P0FrozenWindow.phaseMatches(f.frozenMode, frozenMode(f.stack), currentBranch)
     }
     /** Runs before the independent native window pass, not from getters or from an update frame. */
     private fun refreshContent(stack: ViewGroup, source: String = "host_window_event") {
@@ -165,7 +170,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         val currentBranch = branch(stack)
         if (currentBranch != "intrinsic") {
             if (source == "host_drag_start") reportResume(stack,
-                "event=refresh_skip source=$source reason=window_branch branch=$currentBranch activeGesture=${currentBranch == "skip" && gestureFrozen(stack)} pending=${s.refresh.requested}")
+                "event=refresh_skip source=$source reason=window_branch branch=$currentBranch activeGesture=${currentBranch == "skip" && frozenMode(stack) == P0FrozenWindow.Mode.GESTURE} pending=${s.refresh.requested}")
             return
         }
         val count = s.refresh.onHostEvent(true) {
@@ -269,7 +274,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     s?.capability == true && !s.recovery.pending &&
                     P0FrozenWindow.verified(requireNotNull(f.frozenEnd), end,
                         host.access.number(ambient, "mStackHeight"), host.interpolated(p.stack, end, fraction),
-                        p.actualReads, p.entryBranch == "skip" && branch(p.stack) == "skip" && gestureFrozen(p.stack))
+                        p.actualReads, p.entryBranch == "skip" && frozenPhaseMatches(f))
                 p.windowVerified = f.frozenVerified
                 p.source = "host_frozen_window"
                 if (!f.frozenVerified) invalidate("W_frozen_window_unverified")
@@ -347,10 +352,11 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             when (branch(f.stack).also { f.windowBranch = it }) {
                 "intrinsic" -> Unit
                 "skip" -> {
-                    if (!gestureFrozen(f.stack, f)) { f.skip = "W_branch_not_intrinsic"; return original }
+                    val mode = frozenMode(f.stack, f) ?: run { f.skip = "W_branch_not_intrinsic"; return original }
                     val end = host.access.number(host.ambient(f.stack), "mStackEndHeight")
                     if (!end.isFinite() || end < 0f) { f.skip = "invalid_frozen_window"; return original }
                     f.frozenEnd = end
+                    f.frozenMode = mode
                 }
                 else -> { f.skip = "W_branch_not_intrinsic"; return original }
             }
@@ -383,6 +389,13 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             val choice = P0ContentPolicy.choose(v, f.fHeight, f.collectionSame == true && f.inputsSame == true, validA)
             f.skip = if (f.invalidated) "update_reentry" else if (!full.complete) "traversal_incomplete" else choice.reason
             if (full.complete && choice.applied) {
+                // Revalidate after the fresh sequence, before replacing computeHeight's result.
+                // Never preserve a numeric height from a previous frame or bridge A-unready.
+                if (f.frozenEnd != null && (!frozenPhaseMatches(f) ||
+                    f.state?.capability != true || f.state?.recovery?.pending != false ||
+                    host.access.number(host.ambient(f.stack), "mStackEndHeight") != f.frozenEnd)) {
+                    f.skip = "frozen_phase_changed"; return original
+                }
                 if (windowEnabled) {
                     val fullIntrinsic = P0ContentPolicy.visibleIntrinsic(requireNotNull(f.scrim), requireNotNull(f.fHeight))
                         ?: run { f.skip = "invalid_full_intrinsic"; return original }
@@ -406,7 +419,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             if (f.frozenVerified) {
                 f.frozenVerified = try { !stale && !f.invalidated && completed &&
                     f.state?.capability == true && s?.pending == false &&
-                    branch(f.stack) == "skip" && gestureFrozen(f.stack) &&
+                    frozenPhaseMatches(f) &&
                     f.windowBudget?.matches(host.snapshot(f.stack)) == true &&
                     host.access.number(host.ambient(f.stack), "mStackEndHeight") == f.frozenEnd
                 } catch (_: Exception) { false } catch (_: LinkageError) { false }
@@ -454,13 +467,13 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                             "interactive=${f.interactive ?: "unknown"} swipingUp=${f.swipingUp ?: "unknown"} " +
                             "flinging=${f.flinging ?: "unknown"} flingRequired=${f.flingRequired ?: "unknown"} " +
                             "originalV=${f.originalV ?: "unknown"} fHeight=${f.fHeight ?: "unknown"} " +
-                            "contentCommitVerified=${f.contentVerified} ${host.render(f.before, "Before")} ${host.render(after, "After")}",
+                            "frozenMode=${f.frozenMode?.name ?: "none"} contentCommitVerified=${f.contentVerified} ${host.render(f.before, "Before")} ${host.render(after, "After")}",
                     )) { android.util.Log.i("MiquidAssP0Resume", it) }
                 }
                 record(f, "p0.gate", "component=F result=${if (f.applied) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${f.skip} eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
                 record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.frozenVerified && !f.wMiss) "host_frozen" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
                 record(f, "p0.content", "phase=update_exit completed=$completed fApplied=${f.applied} fFallback=${f.skip} " +
-                    "aReadiness=${f.readiness?.readiness ?: "unready"} heightInputIssue=${f.inputIssue ?: "none"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified} beforeSource=update_entry " +
+                    "aReadiness=${f.readiness?.readiness ?: "unready"} heightInputIssue=${f.inputIssue ?: "none"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} frozenMode=${f.frozenMode?.name ?: "none"} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified} beforeSource=update_entry " +
                     "${host.render(f.before, "Before")} ${host.render(after, "After")} clampCalls=${f.clampCalls} clampObservedY=${f.clampedY ?: "unknown"} " +
                     "contentNotifications=${f.contentNotifications} notifiedHeight=${f.notifiedHeight ?: "unknown"}")
                 record(f, "p0.compute.v", "component=F limit=${host.int(f.stack, "mMaxDisplayedNotifications")} originalVHeight=${f.originalV ?: "unknown"} " +
@@ -525,9 +538,10 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     f.applied -> "F_restore_pending"
                     else -> "V_${f.skip}"
                 }
-                if (state.lastContentMode != mode && contentReports < 24) {
-                    if (reportResume(f.stack, "event=content mode=$mode update=${f.id} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified || noOpCommitted} wApplied=${f.wApplied > 0} resumePending=${state.refresh.requested} ${host.content(f.stack)}", content = true))
-                        state.lastContentMode = mode
+                val modeKey = "$mode:${f.frozenMode?.name ?: "none"}"
+                if (state.lastContentMode != modeKey && contentReports < 24) {
+                    if (reportResume(f.stack, "event=content mode=$mode update=${f.id} frozenMode=${f.frozenMode?.name ?: "none"} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified || noOpCommitted} wApplied=${f.wApplied > 0} resumePending=${state.refresh.requested} ${host.content(f.stack)}", content = true))
+                        state.lastContentMode = modeKey
                 }
             }
             safe { if (f.applied) geometry.schedule(f.stack, f.id, "content_update") }

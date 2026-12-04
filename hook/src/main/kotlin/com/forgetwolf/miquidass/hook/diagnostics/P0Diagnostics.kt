@@ -7,7 +7,7 @@ import android.util.Log
 /** Stable fingerprints exclude association IDs; logging never determines the functional gate. */
 internal class P0Diagnostics(private val stage: Int) {
     companion object {
-        fun revision(stage: Int): Int = if (stage == 3) 7 else if (stage == 2) 1 else 7
+        fun revision(stage: Int): Int = if (stage == 3) 8 else if (stage == 2) 1 else 7
     }
     private val previous = mutableMapOf<String, String>()
     private var suppressed = 0
