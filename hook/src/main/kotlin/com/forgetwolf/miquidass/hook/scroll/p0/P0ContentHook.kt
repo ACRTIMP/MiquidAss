@@ -41,6 +41,14 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var state: State? = null
         var snapshot: P0ContentPolicy.Snapshot? = null
         var capabilityAtEntry = false
+        var windowBranch = "not_evaluated"
+        var probeBranch = "not_observed"
+        var lastStackEnd: Long? = null
+        var recoveryPendingAtDecision: Boolean? = null
+        var interactive: Boolean? = null
+        var swipingUp: Boolean? = null
+        var flinging: Boolean? = null
+        var flingRequired: Boolean? = null
         var inputIssue: String? = null
         var before: Map<String, String>? = null
         var skip = "none"
@@ -133,14 +141,19 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         else -> "intrinsic"
     }
     /** Active lockscreen gestures only. Noninteractive/AOD exits still take the safe V path. */
-    private fun gestureFrozen(stack: ViewGroup): Boolean {
+    private fun gestureFrozen(stack: ViewGroup, frame: Update? = null): Boolean {
         if (host.int(stack, "mMaxDisplayedNotifications") == -1) return false
         val ambient = host.ambient(stack)
         val injector = host.access.field(host.access.field(stack, "mController"), "mNsslControllerInjector")
-        return P0FrozenWindow.gesture(host.access.field(injector, "isInteractive") == true,
-            host.access.field(ambient, "mIsSwipingUp") == true,
-            host.access.field(ambient, "mIsFlinging") == true,
-            host.access.field(ambient, "mIsFlingRequiredAfterLockScreenSwipeUp") == true)
+        val interactive = host.access.field(injector, "isInteractive") == true
+        val swiping = host.access.field(ambient, "mIsSwipingUp") == true
+        val flinging = host.access.field(ambient, "mIsFlinging") == true
+        val required = host.access.field(ambient, "mIsFlingRequiredAfterLockScreenSwipeUp") == true
+        frame?.let {
+            it.interactive = interactive; it.swipingUp = swiping
+            it.flinging = flinging; it.flingRequired = required
+        }
+        return P0FrozenWindow.gesture(interactive, swiping, flinging, required)
     }
     /** Runs before the independent native window pass, not from getters or from an update frame. */
     private fun refreshContent(stack: ViewGroup, source: String = "host_window_event") {
@@ -327,13 +340,14 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         }
         val r = f.readiness
         if (r == null || r.readiness == "unready") { f.skip = "A_unready"; return original }
-        if (f.state?.recovery?.pending == true) { f.skip = "recovery_round"; return original }
+        f.recoveryPendingAtDecision = f.state?.recovery?.pending
+        if (f.recoveryPendingAtDecision == true) { f.skip = "recovery_round"; return original }
         if (windowEnabled && f.state?.capability != true) { f.skip = "W_capability_pending"; return original }
         if (windowEnabled) {
-            when (branch(f.stack)) {
+            when (branch(f.stack).also { f.windowBranch = it }) {
                 "intrinsic" -> Unit
                 "skip" -> {
-                    if (!gestureFrozen(f.stack)) { f.skip = "W_branch_not_intrinsic"; return original }
+                    if (!gestureFrozen(f.stack, f)) { f.skip = "W_branch_not_intrinsic"; return original }
                     val end = host.access.number(host.ambient(f.stack), "mStackEndHeight")
                     if (!end.isFinite() || end < 0f) { f.skip = "invalid_frozen_window"; return original }
                     f.frozenEnd = end
@@ -424,6 +438,25 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             }
             safe {
                 val after = host.contentValues(f.stack)
+                if (windowEnabled && BuildConfig.P0_TRACE && !P0MismatchTrace.branchProcess.exhausted) {
+                    // Only existing frame fields and the before/after maps read for p0.content.
+                    // No getter, range read, layout or height traversal is added by trace.
+                    P0MismatchTrace.branchProcess.record(P0MismatchTrace.Sample(
+                        android.os.SystemClock.elapsedRealtime(), android.os.Process.myPid(),
+                        System.identityHashCode(f.stack), f.readiness?.sessionId, f.id, f.lastStackEnd,
+                        false, "not_observed", "content_update", f.wApplied > 0,
+                        "none", f.windowBranch, f.frozenVerified, reason = f.skip, triggerKey = f.windowBranch,
+                        detail = "traceKind=content_branch fFallback=${f.skip} fApplied=${f.applied} completed=$completed stale=$stale " +
+                            "probeBranch=${f.probeBranch} aReadiness=${f.readiness?.readiness ?: "unknown"} " +
+                            "aReadinessExit=${current?.readiness ?: "unknown"} wMissInUpdate=${f.wMiss} " +
+                            "capabilityAtEntry=${f.capabilityAtEntry} capabilityAtExit=${f.state?.capability} " +
+                            "pendingAtDecision=${f.recoveryPendingAtDecision ?: "unknown"} pendingAtExit=${s?.pending} " +
+                            "interactive=${f.interactive ?: "unknown"} swipingUp=${f.swipingUp ?: "unknown"} " +
+                            "flinging=${f.flinging ?: "unknown"} flingRequired=${f.flingRequired ?: "unknown"} " +
+                            "originalV=${f.originalV ?: "unknown"} fHeight=${f.fHeight ?: "unknown"} " +
+                            "contentCommitVerified=${f.contentVerified} ${host.render(f.before, "Before")} ${host.render(after, "After")}",
+                    )) { android.util.Log.i("MiquidAssP0Resume", it) }
+                }
                 record(f, "p0.gate", "component=F result=${if (f.applied) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${f.skip} eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
                 record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.frozenVerified && !f.wMiss) "host_frozen" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
                 record(f, "p0.content", "phase=update_exit completed=$completed fApplied=${f.applied} fFallback=${f.skip} " +
@@ -592,6 +625,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                         // viewport/skip stackEnd passes must not starve the intrinsic branch.
                         p.entryBranch = branch(p.stack)
                         val f = p.update
+                        f?.let { it.probeBranch = p.entryBranch; it.lastStackEnd = p.id }
                         if (!windowEnabled && f != null && !f.invalidated && f.stack === p.stack && ready(p.stack)?.let { it.token === f.readiness?.token && it.readiness != "unready" } == true && f.originalV != null && f.collectionSame == true && f.inputsSame == true)
                             p.candidate = f.originalIntrinsic
                     }
@@ -651,7 +685,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             }
         }?.let { handles ->
             safe("install_marker") {
-                android.util.Log.i("MiquidAssP0Resume", "event=installed pid=${android.os.Process.myPid()} stage=$stage diagRevision=${P0Diagnostics.revision(stage)} traceEnabled=${BuildConfig.P0_TRACE} traceRing=32 traceLimit=128 tag=MiquidAssP0Resume contentLimit=24 refreshLimit=48 errorLimit=8")
+                android.util.Log.i("MiquidAssP0Resume", "event=installed pid=${android.os.Process.myPid()} stage=$stage diagRevision=${P0Diagnostics.revision(stage)} traceEnabled=${BuildConfig.P0_TRACE} traceRing=32 traceLimit=128 branchTraceLimit=128 tag=MiquidAssP0Resume contentLimit=24 refreshLimit=48 errorLimit=8")
             }
             engine.log("p0 stage=$stage diagRevision=${P0Diagnostics.revision(stage)} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
             AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); frameworkCaches.remove(); states.clear() }

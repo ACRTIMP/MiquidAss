@@ -60,4 +60,34 @@ class P0MismatchTraceTest {
         }
         assertEquals(128, attempts)
     }
+
+    @Test fun branchBucketIsIndependentAndFollowsOnlyOutcomeTransitionsAfterTrigger() {
+        val branch = P0MismatchTrace("branch_trace", "W_branch_not_intrinsic", followTransitions = true)
+        val output = mutableListOf<String>()
+        branch.record(sample(1).copy(reason = "A_unready"), output::add)
+        assertTrue(output.isEmpty())
+        branch.record(sample(2).copy(reason = "W_branch_not_intrinsic", inputMismatch = "skip"), output::add)
+        assertTrue(output.first().contains("bucket=branch_trace reason=W_branch_not_intrinsic"))
+        branch.record(sample(3).copy(reason = "A_unready"), output::add)
+        val size = output.size
+        branch.record(sample(4).copy(reason = "A_unready"), output::add)
+        assertEquals(size, output.size)
+        branch.record(sample(5).copy(reason = "none"), output::add)
+        assertEquals(2, output.count { it.startsWith("event=trace_followup ") })
+        assertTrue(output.last().contains("reason=none"))
+        val window = P0MismatchTrace(); val separate = mutableListOf<String>()
+        window.record(sample(6, "W_inputs_or_phase_changed", "intrinsic"), separate::add)
+        assertTrue(separate.first().contains("bucket=trace "))
+    }
+
+    @Test fun branchFollowupsAlsoConsumeTheSame128LineQuota() {
+        val trace = P0MismatchTrace("branch_trace", "W_branch_not_intrinsic", followTransitions = true)
+        val output = mutableListOf<String>()
+        trace.record(sample(1).copy(reason = "W_branch_not_intrinsic", inputMismatch = "skip"), output::add)
+        (2L..300L).forEach {
+            trace.record(sample(it).copy(reason = if (it % 2L == 0L) "none" else "A_unready"), output::add)
+        }
+        assertEquals(128, output.size)
+        assertEquals("event=diag.limit pid=42 bucket=branch_trace capture-limit=128", output.last())
+    }
 }
