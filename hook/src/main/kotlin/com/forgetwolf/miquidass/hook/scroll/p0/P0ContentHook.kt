@@ -20,8 +20,12 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     private val states = WeakHashMap<ViewGroup, State>()
     private var nextUpdate = 0L
     private var nextProbe = 0L
+    private var resumeReports = 0
     private class State(val token: Any) {
         val recovery = P0ContentRecovery()
+        val refresh = P0ContentRefresh()
+        var refreshResult = P0ContentRefresh.Result.BLOCKED
+        var lastContentMode: String? = null
         var probeSamples = 0
         // Session-local proof of the actual getter call path, NOT a height budget.
         // A previously verified session need not bootstrap again after scope suspension.
@@ -42,6 +46,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var originalV: Float? = null; var originalIntrinsic: Float? = null; var expectedContent: Int? = null
         var scrim: Int? = null; var fHeight: Float? = null
         var wReads = 0; var wApplied = 0; var wMiss = false
+        var frozenEnd: Float? = null
+        var frozenVerified = false
+        var contentVerified = false
         var windowBudget: P0WindowBudget? = null
         var windowFraction: Float? = null
         var collectionSame: Boolean? = null; var inputsSame: Boolean? = null
@@ -68,6 +75,12 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var capabilityRetained = false
     }
     private fun mainThread() = Looper.myLooper() === Looper.getMainLooper()
+    private fun reportResume(stack: ViewGroup, detail: String) {
+        if (resumeReports >= 24) return
+        resumeReports++
+        android.util.Log.i("MiquidAssP0Resume", "owner=${System.identityHashCode(stack)} $detail")
+        if (resumeReports == 24) android.util.Log.i("MiquidAssP0Resume", "capture-limit=24")
+    }
     private fun safe(block: () -> Unit) { try { block() } catch (_: Exception) { } catch (_: LinkageError) { } }
     private fun ready(stack: ViewGroup) = a.contentReadiness(stack)
     private fun state(stack: ViewGroup, r: P0StageOneHook.ContentReadiness): State {
@@ -100,6 +113,49 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         host.int(stack, "mMaxDisplayedNotifications") == -1 -> "viewport"
         else -> "intrinsic"
     }
+    /** Active lockscreen gestures only. Noninteractive/AOD exits still take the safe V path. */
+    private fun gestureFrozen(stack: ViewGroup): Boolean {
+        if (host.int(stack, "mMaxDisplayedNotifications") == -1) return false
+        val ambient = host.ambient(stack)
+        val injector = host.access.field(host.access.field(stack, "mController"), "mNsslControllerInjector")
+        return P0FrozenWindow.gesture(host.access.field(injector, "isInteractive") == true,
+            host.access.field(ambient, "mIsSwipingUp") == true,
+            host.access.field(ambient, "mIsFlinging") == true,
+            host.access.field(ambient, "mIsFlingRequiredAfterLockScreenSwipeUp") == true)
+    }
+    /** Runs before the independent native window pass, not from getters or from an update frame. */
+    private fun refreshContent(stack: ViewGroup, source: String = "host_window_event") {
+        if (!windowEnabled || updates.get() != null || probes.get() != null) return
+        val s = states[stack] ?: return
+        if (!s.refresh.requested) return
+        val r = ready(stack) ?: return
+        if (r.token !== s.token || r.readiness == "unready") return
+        val currentBranch = branch(stack)
+        if (currentBranch != "intrinsic") {
+            if (source == "host_drag_start") reportResume(stack,
+                "event=refresh_skip source=$source reason=window_branch branch=$currentBranch activeGesture=${currentBranch == "skip" && gestureFrozen(stack)} pending=${s.refresh.requested}")
+            return
+        }
+        val count = s.refresh.onHostEvent(true) {
+            s.refreshResult = P0ContentRefresh.Result.BLOCKED
+            host.invoke(stack, "updateContentHeight")
+            s.refreshResult
+        }
+        if (count > 0) reportResume(stack, "event=refresh source=$source attempts=$count pending=${s.refresh.requested} result=${s.refreshResult} ${host.content(stack)}")
+        else if (source == "host_drag_start" && s.refresh.requested)
+            reportResume(stack, "event=refresh_skip source=$source reason=guarded_or_await_content pending=true")
+    }
+    private fun contentCommitted(f: Update, intrinsic: Float?, evidenceUpdate: Long?): Boolean = try {
+        if (intrinsic == null) false else {
+            // Exact NSSL updateContentHeight arithmetic, using current host padding inputs.
+            val content = intrinsic + maxOf(host.number(f.stack, "getIntrinsicPadding"),
+                host.number(f.stack, "getTopPadding")) + host.int(f.stack, "mBottomPadding")
+            content.isFinite() && content >= 0f && content.toDouble() <= Int.MAX_VALUE.toDouble() &&
+                P0ContentCommit.verified(f.id, evidenceUpdate, intrinsic, content.toInt(),
+                    host.access.number(f.stack, "mIntrinsicContentHeight"), host.int(f.stack, "mContentHeight"),
+                    host.int(host.ambient(f.stack), "mContentHeight"), f.notifiedHeight, f.clampCalls, f.contentNotifications)
+        }
+    } catch (_: Exception) { false } catch (_: LinkageError) { false }
     /** Caller validation is functional on EVERY actual read, independently of diagnostic quota. */
     private fun serveWindow(chain: XposedInterface.Chain, p: Probe, original: Any?): Any? {
         val s = states[p.stack]
@@ -109,6 +165,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             p.capabilityRetained = retainCapability && s?.capability == true
             if (!p.capabilityRetained) s?.capability = false
             s?.budget = null
+            s?.refresh?.request()
             if (f?.applied == true || (f == null && s?.recovery?.dirty == true)) {
                 f?.wMiss = true
                 s?.recovery?.invalidate(reason)
@@ -154,6 +211,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             // Never retain numeric budgets across a scope exit. Only the same-session
             // call-path proof survives an otherwise completed, ordinary suspension.
             s?.budget = null
+            s?.refresh?.request()
             p.capabilityRetained = retainCapability && s?.capability == true
             if (!p.capabilityRetained) s?.capability = false
             s?.recovery?.invalidate(reason)
@@ -166,7 +224,20 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     r.token === s.token && r.readiness == "unready")
                 return
             }
-            if (p.applied) {
+            val f = p.update
+            if (f?.frozenEnd != null) {
+                val fraction = (p.fraction as? Number)?.toFloat()
+                val ambient = host.ambient(p.stack)
+                val end = host.access.number(ambient, "mStackEndHeight")
+                f.frozenVerified = completed && !f.invalidated && fraction != null && p.parent == null &&
+                    s?.capability == true && !s.recovery.pending &&
+                    P0FrozenWindow.verified(requireNotNull(f.frozenEnd), end,
+                        host.access.number(ambient, "mStackHeight"), host.interpolated(p.stack, end, fraction),
+                        p.actualReads, p.entryBranch == "skip" && branch(p.stack) == "skip" && gestureFrozen(p.stack))
+                p.windowVerified = f.frozenVerified
+                p.source = "host_frozen_window"
+                if (!f.frozenVerified) invalidate("W_frozen_window_unverified")
+            } else if (p.applied) {
                 val target = p.candidate
                 val fraction = (p.fraction as? Number)?.toFloat()
                 val ambient = host.ambient(p.stack)
@@ -188,6 +259,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         try {
             f.readiness = ready(stack)
             f.readiness?.let { f.state = state(stack, it) }
+            f.state?.refreshResult = P0ContentRefresh.Result.BLOCKED
+            if (f.parent == null) f.state?.refresh?.onNativeContentUpdate()
             f.capabilityAtEntry = f.state?.capability == true
             if (windowEnabled) f.state?.budget = null
             f.scrim = host.scrim(stack)
@@ -233,7 +306,18 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         if (r == null || r.readiness == "unready") { f.skip = "A_unready"; return original }
         if (f.state?.recovery?.pending == true) { f.skip = "recovery_round"; return original }
         if (windowEnabled && f.state?.capability != true) { f.skip = "W_capability_pending"; return original }
-        if (windowEnabled && branch(f.stack) != "intrinsic") { f.skip = "W_branch_not_intrinsic"; return original }
+        if (windowEnabled) {
+            when (branch(f.stack)) {
+                "intrinsic" -> Unit
+                "skip" -> {
+                    if (!gestureFrozen(f.stack)) { f.skip = "W_branch_not_intrinsic"; return original }
+                    val end = host.access.number(host.ambient(f.stack), "mStackEndHeight")
+                    if (!end.isFinite() || end < 0f) { f.skip = "invalid_frozen_window"; return original }
+                    f.frozenEnd = end
+                }
+                else -> { f.skip = "W_branch_not_intrinsic"; return original }
+            }
+        }
 
         val initial = f.snapshot ?: run { f.skip = "snapshot_unverified"; return original }
         initial.inputIssue?.let { f.inputIssue = it; f.skip = it; return original }
@@ -282,7 +366,15 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             if (f.readiness == null) f.readiness = current
             val stale = current == null || current.token !== f.readiness?.token || current.readiness == "unready"
             val s = f.state?.recovery
-            if (windowEnabled && f.applied && (f.wApplied == 0 || f.wMiss)) {
+            if (f.frozenVerified) {
+                f.frozenVerified = try { !stale && !f.invalidated && completed &&
+                    f.state?.capability == true && s?.pending == false &&
+                    branch(f.stack) == "skip" && gestureFrozen(f.stack) &&
+                    f.windowBudget?.matches(host.snapshot(f.stack)) == true &&
+                    host.access.number(host.ambient(f.stack), "mStackEndHeight") == f.frozenEnd
+                } catch (_: Exception) { false } catch (_: LinkageError) { false }
+            }
+            if (windowEnabled && f.applied && ((!f.frozenVerified && f.wApplied == 0) || f.wMiss)) {
                 s?.invalidate(if (f.wMiss) "W_miss" else "W_not_observed")
             }
             if (windowEnabled) {
@@ -292,7 +384,16 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     f.windowBudget?.matches(host.snapshot(f.stack)) == true) f.windowBudget else null
                 } catch (_: Exception) { s?.invalidate("W_commit_unverified") }
                 catch (_: LinkageError) { s?.invalidate("W_commit_unverified") }
-                if (f.applied && f.state?.budget == null) s?.invalidate("W_commit_unverified")
+                if (f.applied && !f.frozenVerified && f.state?.budget == null) s?.invalidate("W_commit_unverified")
+                if (f.applied) {
+                    f.contentVerified = completed && !stale && !f.invalidated &&
+                        contentCommitted(f, f.windowBudget?.fullIntrinsic, f.windowBudget?.updateId)
+                    if (!f.contentVerified) {
+                        f.frozenVerified = false
+                        f.state?.budget = null
+                        s?.invalidate("F_content_commit_unverified")
+                    }
+                }
             }
             if (f.skip == "none" && !f.applied && f.direct == 0) f.skip = if (f.computes == 0) "no_compute" else "no_direct_compute"
             if (s != null && (s.dirty || s.pending) && (!completed || stale || f.invalidated || !f.applied)) {
@@ -301,9 +402,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             safe {
                 val after = host.contentValues(f.stack)
                 record(f, "p0.gate", "component=F result=${if (f.applied) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${f.skip} eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
-                record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
+                record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.frozenVerified && !f.wMiss) "host_frozen" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
                 record(f, "p0.content", "phase=update_exit completed=$completed fApplied=${f.applied} fFallback=${f.skip} " +
-                    "aReadiness=${f.readiness?.readiness ?: "unready"} heightInputIssue=${f.inputIssue ?: "none"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} beforeSource=update_entry " +
+                    "aReadiness=${f.readiness?.readiness ?: "unready"} heightInputIssue=${f.inputIssue ?: "none"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified} beforeSource=update_entry " +
                     "${host.render(f.before, "Before")} ${host.render(after, "After")} clampCalls=${f.clampCalls} clampObservedY=${f.clampedY ?: "unknown"} " +
                     "contentNotifications=${f.contentNotifications} notifiedHeight=${f.notifiedHeight ?: "unknown"}")
                 record(f, "p0.compute.v", "component=F limit=${host.int(f.stack, "mMaxDisplayedNotifications")} originalVHeight=${f.originalV ?: "unknown"} " +
@@ -338,6 +439,41 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     s.observeHostRestore(restored)
                 }
             }
+            if (windowEnabled) safe {
+                val state = f.state ?: return@safe
+                val noExpansionNeeded = f.skip == "no_op" && f.sequenceComplete == true &&
+                    f.collectionSame == true && f.inputsSame == true && f.originalV == f.fHeight &&
+                    f.snapshot?.let { before ->
+                        val after = host.snapshot(f.stack)
+                        before.inputIssue == null && after.inputIssue == null && before.inputsSame(after)
+                    } == true
+                val noOpCommitted = completed && !stale && !f.invalidated && noExpansionNeeded &&
+                    contentCommitted(f, f.originalIntrinsic, f.id)
+                val now = ready(f.stack)
+                val active = completed && !stale && !f.invalidated && now != null && now.token === state.token &&
+                    now.readiness != "unready" && branch(f.stack) == "intrinsic"
+                val freshBudget = f.applied && f.contentVerified && !f.wMiss && f.wApplied > 0 &&
+                    state.budget?.updateId == f.id
+                state.refreshResult = when {
+                    active && !state.recovery.pending &&
+                        (freshBudget || (noOpCommitted && state.capability)) -> P0ContentRefresh.Result.READY
+                    active && !state.recovery.pending && state.capability &&
+                        f.skip in setOf("recovery_round", "W_capability_pending") -> P0ContentRefresh.Result.RETRY
+                    else -> P0ContentRefresh.Result.BLOCKED
+                }
+                if (state.refreshResult != P0ContentRefresh.Result.READY) state.refresh.request()
+                else state.refresh.observeReady()
+                val mode = when {
+                    f.applied && f.frozenVerified -> "fresh_F_host_frozen"
+                    f.applied && state.budget != null && !f.wMiss -> "fresh_FW"
+                    f.applied -> "F_restore_pending"
+                    else -> "V_${f.skip}"
+                }
+                if (state.lastContentMode != mode) {
+                    state.lastContentMode = mode
+                    reportResume(f.stack, "event=content mode=$mode update=${f.id} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified || noOpCommitted} wApplied=${f.wApplied > 0} resumePending=${state.refresh.requested} ${host.content(f.stack)}")
+                }
+            }
             safe { if (f.applied) geometry.schedule(f.stack, f.id, "content_update") }
         } finally { updates.set(f.parent) }
     }
@@ -350,6 +486,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         val compute = host.calculator.getDeclaredMethod("computeHeight", host.nssl, intType, floatType)
         val stackEnd = host.nssl.getDeclaredMethod("updateStackEndHeightAndStackHeight", floatType)
         val intrinsic = host.nssl.getDeclaredMethod("getIntrinsicContentHeight")
+        val drag = if (windowEnabled) host.nssl.getDeclaredMethod("setIsBeingDragged",
+            Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) else null
         val viewHeight = host.contentView.getDeclaredMethod("getViewHeight", intType, Boolean::class.javaPrimitiveType)
         val clamp = host.nssl.getDeclaredMethod("clampScrollPosition")
         val notify = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl")
@@ -357,6 +495,16 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         val scroll = host.nssl.getDeclaredMethod("setOwnScrollY", Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, intType)
         return engine.transaction("p0.stage$stage") {
+            // The native MOVE path calls this setter before reading getScrollRange().
+            // Only refresh a pending content budget; never replace touch handling or scroll fields.
+            if (drag != null) after(drag, "content-before-drag") { chain, original ->
+                if (mainThread() && chain.getArg(0) == true) {
+                    try { refreshContent(chain.thisObject as ViewGroup, "host_drag_start") }
+                    catch (error: Exception) { engine.failure("p0.drag-content-refresh", error) }
+                    catch (error: LinkageError) { engine.failure("p0.drag-content-refresh.link", error) }
+                }
+                original
+            }
             scopedAfter(viewHeight, "aod-height-input", { chain ->
                 try { host.beginHeightInput(requireNotNull(chain.thisObject), (chain.getArg(0) as Number).toInt()) }
                 catch (_: Exception) { host.heightInputs.reject(P0HeightInputGuard.UNVERIFIED); null }
@@ -408,6 +556,9 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             }
             scopedAfter(stackEnd, "window-probe", { chain ->
                 if (!mainThread()) null else {
+                    try { refreshContent(chain.thisObject as ViewGroup) }
+                    catch (error: Exception) { engine.failure("p0.content-refresh", error) }
+                    catch (error: LinkageError) { engine.failure("p0.content-refresh.link", error) }
                     val p = Probe(chain.thisObject as ViewGroup, probes.get(), ++nextProbe, updates.get()?.takeIf { it.stack === chain.thisObject }, chain.getArg(0))
                     probes.set(p)
                     safe {
@@ -467,7 +618,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 original // Stage2 remains read-only; stage3 only transforms a verified stackEnd read.
             }
         }?.let { handles ->
-            engine.log("p0 stage=$stage diagRevision=${if (windowEnabled) 4 else 1} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
+            engine.log("p0 stage=$stage diagRevision=${if (windowEnabled) 5 else 1} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
             AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); frameworkCaches.remove(); states.clear() }
         }
     }
