@@ -7,7 +7,7 @@ import android.util.Log
 /** Stable fingerprints exclude association IDs; logging never determines the functional gate. */
 internal class P0Diagnostics(private val stage: Int) {
     companion object {
-        fun revision(stage: Int): Int = if (stage == 3) 9 else if (stage == 2) 1 else 7
+        fun revision(stage: Int): Int = if (stage == 3) 10 else if (stage == 2) 1 else 7
     }
     private val previous = mutableMapOf<String, String>()
     private var suppressed = 0
@@ -15,6 +15,14 @@ internal class P0Diagnostics(private val stage: Int) {
         Log.i("MiquidAssP0", if (it.startsWith("capture-limit=")) "event=diag.limit stage=$stage suppressed=$suppressed $it" else it)
     }
     data class Link(val session: Long, val round: Long?, val ssa: Long?, val depth: Int, val owner: Int, val stackEnd: Long? = null, val update: Long? = null)
+
+    /** Evaluate optional reflection only while the existing output quota is available. */
+    @Synchronized fun recordLazy(event: String, link: Link, detail: String, extra: () -> String) {
+        if (recorder.exhausted) return
+        val suffix = try { extra() } catch (_: Exception) { "phaseContext=unknown" }
+            catch (_: LinkageError) { "phaseContext=unknown" }
+        record(event, link, "$detail $suffix")
+    }
 
     @Synchronized fun record(event: String, link: Link, detail: String, force: Boolean = false) {
         try {

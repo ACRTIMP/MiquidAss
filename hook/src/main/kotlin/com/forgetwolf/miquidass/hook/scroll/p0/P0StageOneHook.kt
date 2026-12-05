@@ -95,6 +95,17 @@ internal class P0StageOneHook(
     }
     /** Stage2 reads only the existing A gate and current NSSL preflight. No A state mutation. */
     data class ContentReadiness(val sessionId: Long, val token: Any, val round: Long?, val ssa: Long?, val readiness: String)
+    /** Existing state only; deliberately does not call resolve/eligible or mutate a gate. */
+    fun diagnosticFields(stack: ViewGroup): Map<String, String> {
+        val s = owners[stack]
+        return mapOf("aOwner" to if (s == null) "missing" else "present",
+            "aSessionToken" to (s?.token?.let { System.identityHashCode(it).toString() } ?: "unknown"),
+            "aGateEnabled" to (s?.gate?.enabled?.toString() ?: "unknown"),
+            "aGateReason" to (s?.gate?.reason ?: if (s == null) "unknown" else "none"),
+            "aGatePending" to (s?.gate?.recoveryPending?.toString() ?: "unknown"),
+            "scrollDisabled" to disableScroll.toString(), "topDown" to topDown.toString(),
+            "aPreflightRowsNow" to value { rows(stack, access.nullableField(access.field(stack, "mAmbientState"), "mShelf")).size })
+    }
     fun contentReadiness(stack: ViewGroup): ContentReadiness? {
         val s = owners[stack] ?: return null
         val scope = resolve(stack) ?: return null

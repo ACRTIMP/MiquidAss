@@ -23,6 +23,9 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
     data class P0Scope(val session: Any, val eligible: Boolean)
     private var p0Scope: (Any) -> P0Scope? = { null }
     private var selectedOwner: (Any) -> KeyguardPlacementOwner? = { null }
+    private var diagnosticOwner: (Any) -> Map<String, String> = { emptyMap() }
+    /** Diagnostics only: no geometry selection, bounds mutation or Session creation. */
+    internal fun p0DiagnosticFields(stack: Any): Map<String, String> = diagnosticOwner(stack)
     /** Existing placement session only; used by optional Stage3 event adapters. */
     internal fun keyguardOwner(stack: Any): KeyguardPlacementOwner? = selectedOwner(stack)
     /** Read-only view of the existing owner and geometry; never creates a placement session. */
@@ -119,6 +122,27 @@ class Hyper3PlacementHook(private val engine: BaseHook) {
             return session(access.lazy(access.field(injector, "notifContainerViewModel")))
         }
         fun lookup(owner: Any): Session? = synchronized(owners) { owners[owner] }
+        diagnosticOwner = { stack ->
+            val current = lookup(stack)
+            if (current == null) mapOf("placementOwner" to "missing") else {
+                fun sample(block: () -> Any?): String = try {
+                    when (val v = block()) {
+                        is Boolean, is Number -> v.toString()
+                        is Enum<*> -> v.name
+                        else -> "unknown"
+                    }
+                } catch (_: Exception) { "unknown" } catch (_: LinkageError) { "unknown" }
+                mapOf(
+                    "placementOwner" to "present", "placementSessionToken" to System.identityHashCode(current).toString(),
+                    "placementFailed" to current.failed.toString(),
+                    "placementReady" to current.ready.toString(),
+                    "configuredMode" to sample { access.value(current.mode) },
+                    "showing" to sample { access.value(current.showing) },
+                    "fullAod" to sample { access.call(current.owner, "isShowingFullAodNotif") },
+                    "split" to sample { access.field(stack, "mShouldUseSplitNotificationShade") },
+                    "fold" to sample { access.field(access.lazy(access.field(access.lazy(access.field(current.refactor, "nsslControllerInjector")), "foldNotifManager")), "isShowingFold") }) + current.bounds.diagnosticFields()
+            }
+        }
         val geometry = Hyper3GeometryAdapter { owner ->
             val selected = if (vm.isInstance(owner)) session(owner) else lookup(owner)
             selected?.let { current ->

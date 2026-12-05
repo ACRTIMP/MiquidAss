@@ -14,7 +14,8 @@ import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
 /** Shared content experiment: stage2 A+F/probe; stage3 A+F with scoped original-V windows. */
-internal class P0ContentHook(private val engine: BaseHook, private val a: P0StageOneHook, private val stage: Int = 2) {
+internal class P0ContentHook(private val engine: BaseHook, private val a: P0StageOneHook, private val stage: Int = 2,
+    private val ownerDiagnostics: (Any) -> Map<String, String> = { emptyMap() }) {
     private lateinit var host: P0ContentHost
     private lateinit var geometry: P0ContentGeometry
     private val diag = P0Diagnostics(stage)
@@ -30,6 +31,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     private var resumeReports = 0
     private var contentReports = 0
     private var errorReports = 0
+    private val phaseDiagnostics = P0PhaseDiagnostics()
     private class State(val token: Any) {
         val recovery = P0ContentRecovery()
         val refresh = P0ContentRefresh()
@@ -138,7 +140,18 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     }
     private fun record(f: Update, event: String, detail: String, force: Boolean = false) {
         val l = link(f) ?: return
-        diag.record(event, l, "wProbeOnly=${!windowEnabled} ${if (!windowEnabled) "wApplied=false " else ""}$detail", force)
+        val prefix = "wProbeOnly=${!windowEnabled} ${if (!windowEnabled) "wApplied=false " else ""}$detail"
+        if (event == "p0.content" && BuildConfig.P0_TRACE && stage == 3) {
+            diag.recordLazy(event, l, prefix) {
+                phaseDiagnostics.sample(true, f.skip) {
+                    host.phaseFields(f.stack) + a.diagnosticFields(f.stack) + ownerDiagnostics(f.stack) + mapOf(
+                        "windowBranchAtEntry" to f.windowBranch, "windowProbeBranch" to f.probeBranch,
+                        "branchEvidence" to "entry_conditions_not_execution",
+                        "phaseReadinessAtDecision" to (f.readiness?.readiness ?: "unknown"),
+                        "decisionSessionToken" to (f.readiness?.token?.let { System.identityHashCode(it).toString() } ?: "unknown"))
+                }
+            }
+        } else diag.record(event, l, prefix, force)
     }
     private fun caller(chain: XposedInterface.Chain, method: String, hooked: String): Pair<P0ContentCaller.Decision, Array<StackTraceElement>> {
         val type = chain.javaClass

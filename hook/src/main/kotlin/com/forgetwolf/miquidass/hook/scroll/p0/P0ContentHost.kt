@@ -129,6 +129,24 @@ internal class P0ContentHost(loader: ClassLoader) {
         (values ?: listOf("intrinsic", "content", "scrollRange", "ownScrollY", "ambientContent", "mScrollable", "maxLayoutHeight", "stackEnd", "stackHeight")
             .associateWith { "unknown" }).entries.joinToString(" ") { "${it.key}$suffix=${it.value}" }
     fun content(stack: ViewGroup): String = render(contentValues(stack))
+    /** Bounded caller only. No row traversal, measurement, inner-height or range getter. */
+    fun phaseFields(stack: ViewGroup): Map<String, String> {
+        val ambient = ambient(stack)
+        fun field(name: String) = optional { access.field(ambient, name) }
+        return linkedMapOf(
+            "status" to field("mStatusBarState"), "dozing" to field("mDozing"),
+            "dozeAmount" to field("mDozeAmount"), "fractionToShade" to field("mFractionToShade"),
+            "bypass" to optional { access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") },
+            "interactiveNow" to optional { access.field(access.field(access.field(stack, "mController"), "mNsslControllerInjector"), "isInteractive") },
+            "hostS" to optional { access.field(access.lazy(access.field(access.field(calc(stack), "notificationStackSizeCalculatorInjector"), "keyguardNotifRepository")), "isScrollingEnabledOnKeyguard") },
+            "layoutHeight" to field("mLayoutHeight"), "layoutMinHeight" to field("mLayoutMinHeight"),
+            "ambientTopPadding" to field("mTopPadding"), "dozePulseHeight" to field("mPulseHeight"),
+            "hideAmount" to field("mHideAmount"), "pulsing" to field("mPulsing"),
+            "pulseExpanding" to optional { access.call(ambient, "isPulseExpanding") },
+            "maxDisplayedNow" to optional { access.field(stack, "mMaxDisplayedNotifications") },
+            "qsFractionNow" to optional { invoke(stack, "getQsExpansionFraction") },
+            "skipHeightNow" to optional { invoke(stack, "shouldSkipHeightUpdate") })
+    }
     fun rowBounds(view: View): String {
         val p = IntArray(2); view.getLocationOnScreen(p)
         val visible = Rect(); val intersects = view.getGlobalVisibleRect(visible)

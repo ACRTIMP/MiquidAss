@@ -12,8 +12,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = if (p0Stage == 3) 22 else 16
-        versionName = "0.1.0-alpha16" + if (p0Stage == 0) "" else "-p0-stage$p0Stage" + if (p0Stage == 1) "-diag7" else if (p0Stage == 2) "-diag1" else if (p0Stage == 3) "-diag15" else ""
+        versionCode = if (p0Stage == 3) 23 else 16
+        versionName = "0.1.0-alpha16" + if (p0Stage == 0) "" else "-p0-stage$p0Stage" + if (p0Stage == 1) "-diag7" else if (p0Stage == 2) "-diag1" else if (p0Stage == 3) "-diag16" else ""
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.

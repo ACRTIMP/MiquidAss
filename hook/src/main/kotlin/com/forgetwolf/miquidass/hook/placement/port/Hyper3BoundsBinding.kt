@@ -21,6 +21,17 @@ class Hyper3BoundsBinding(
         inputs = listOf(source, showing, mode, safeBottom)
     }
 
+    /** Passive input observation: never compose/select bounds or publish failure signals. */
+    internal fun diagnosticFields(): Map<String, String> {
+        val current = inputs
+        fun number(block: () -> Float): String = try {
+            block().let { if (it.isFinite()) it.toString() else "unknown" }
+        } catch (_: Exception) { "unknown" } catch (_: LinkageError) { "unknown" }
+        return mapOf("boundsFailed" to failed.toString(), "boundsPrepared" to (current != null).toString(),
+            "boundsSourceTop" to if (current == null) "unknown" else number { access.number(access.value(current[0]), "top") },
+            "boundsSafeBottom" to if (current == null) "unknown" else number { (access.value(current[3]) as Number).toFloat() })
+    }
+
     /** Retained clock top and animation, with the current owner's H4 effective bottom. */
     @Synchronized private fun compose(source: Any, bottom: Any): Any? {
         val top = access.number(source, "top")

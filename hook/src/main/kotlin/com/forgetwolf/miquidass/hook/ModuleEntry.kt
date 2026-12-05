@@ -58,7 +58,7 @@ class ModuleEntry : XposedModule() {
                             if (BuildConfig.P0_STAGE == 1) p0Experiment = aHandle
                             else {
                                 var fHandle: AutoCloseable? = null
-                                try { fHandle = P0ContentHook(engine, aHook, BuildConfig.P0_STAGE).install(param.classLoader) }
+                                try { fHandle = P0ContentHook(engine, aHook, BuildConfig.P0_STAGE, placement::p0DiagnosticFields).install(param.classLoader) }
                                 finally { if (fHandle == null) aHandle.close() }
                                 fHandle?.let { f -> p0Experiment = AutoCloseable { try { f.close() } finally { aHandle.close() } } }
                             }
