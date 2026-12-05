@@ -5,7 +5,9 @@ import com.forgetwolf.miquidass.hook.fix.WallpaperTargetFix
 import com.forgetwolf.miquidass.core.Configuration
 import com.forgetwolf.miquidass.core.SettingsSnapshot
 import com.forgetwolf.miquidass.hook.engine.BaseHook
-import com.forgetwolf.miquidass.hook.placement.Hyper3PlacementHook
+// Retained for source comparison; no longer installed.
+// import com.forgetwolf.miquidass.hook.placement.Hyper3PlacementHook
+import com.forgetwolf.miquidass.hook.placement.anchor.H4AnchorHook
 import com.forgetwolf.miquidass.hook.diagnostics.ClockStateDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationIdentityDiag
@@ -13,8 +15,8 @@ import com.forgetwolf.miquidass.hook.diagnostics.NotificationTemplateDiag
 import com.forgetwolf.miquidass.hook.diagnostics.WallpaperDiag
 import com.forgetwolf.miquidass.hook.cards.Hyper3NativeCardHook
 import com.forgetwolf.miquidass.hook.scroll.KeyguardScrollHook
-import com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook
-import com.forgetwolf.miquidass.hook.scroll.p0.P0ContentHook
+// import com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook
+// import com.forgetwolf.miquidass.hook.scroll.p0.P0ContentHook
 // Paused with the expand auto-scroll feature; see the install block below.
 // import com.forgetwolf.miquidass.hook.scroll.expand.ExpandVisibilityHook
 import io.github.libxposed.api.XposedModule
@@ -44,8 +46,15 @@ class ModuleEntry : XposedModule() {
             val snapshot = SettingsSnapshot.decode(preferences.all)
             android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
-            engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; defaultStage=0; stage1/2/3 implemented")
+            engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; legacyStageIgnored=true; placementRoute=H4_ANCHOR")
             if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
+                // 2026-12-05: H4 capacity/compact/content/stacking + top anchor inputs.
+                // Old H3 capacity and P0 A/F/W are retained below, but cannot run together.
+                try { installed = H4AnchorHook(engine, snapshot.disableKeyguardScroll).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("h4-anchor.initialize", error) }
+                catch (error: LinkageError) { engine.failure("h4-anchor.link", error) }
+                engine.log("placementRoute=H4_ANCHOR installed=${installed != null} legacyAFWInstalled=false")
+                /* Retired installation path (do not enable alongside H4AnchorHook):
                 val placement = Hyper3PlacementHook(engine)
                 try { installed = placement.install(param.classLoader) }
                 catch (error: Exception) { engine.failure("placement.initialize", error) }
@@ -68,6 +77,7 @@ class ModuleEntry : XposedModule() {
                 }
                 engine.log("p0 stage=${BuildConfig.P0_STAGE} enabledComponents=${if (p0Experiment == null) "none" else if (BuildConfig.P0_STAGE == 3) "AFW" else if (BuildConfig.P0_STAGE == 2) "AF" else "A"} " +
                     "installed=${p0Experiment != null} wProbeOnly=${BuildConfig.P0_STAGE == 2} wApplied=false")
+                */
                 // Paused 2026-12-04: with the module disabled, HyperOS 4 keyguard does not scroll
                 // the list after a row/group is expanded (matches the !onKeyguard guard in
                 // h4ass-dpsk.md 6.1). Keep the implementation for later, but do not install it
