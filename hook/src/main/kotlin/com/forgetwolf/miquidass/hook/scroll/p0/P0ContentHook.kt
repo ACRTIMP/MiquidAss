@@ -2,8 +2,11 @@ package com.forgetwolf.miquidass.hook.scroll.p0
 
 import android.os.Looper
 import android.view.ViewGroup
+import android.view.MotionEvent
 import com.forgetwolf.miquidass.hook.diagnostics.P0Diagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.P0MismatchTrace
+import com.forgetwolf.miquidass.hook.diagnostics.P0HeightInputTrace
+import com.forgetwolf.miquidass.hook.diagnostics.P0FirstDragTrace
 import com.forgetwolf.miquidass.hook.BuildConfig
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import io.github.libxposed.api.XposedInterface
@@ -18,6 +21,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
     private val windowEnabled = stage == 3
     private val updates = ThreadLocal<Update?>()
     private val probes = ThreadLocal<Probe?>()
+    private class Touch(val owner: Int, val action: Int, val parent: Touch?)
+    private val touches = ThreadLocal<Touch?>()
     private val frameworkCaches = ThreadLocal.withInitial { IdentityHashMap<ClassLoader?, P0FrameworkFrames>() }
     private val states = WeakHashMap<ViewGroup, State>()
     private var nextUpdate = 0L
@@ -31,6 +36,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var refreshResult = P0ContentRefresh.Result.BLOCKED
         var lastContentMode: String? = null
         var probeSamples = 0
+        var nativeDragged: Boolean? = null
+        val heightTrace by lazy { P0HeightInputTrace() }
         // Session-local proof of the actual getter call path, NOT a height budget.
         // A previously verified session need not bootstrap again after scope suspension.
         var capability = false
@@ -62,6 +69,11 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         var frozenMode: P0FrozenWindow.Mode? = null
         var frozenVerified = false
         var contentVerified = false
+        var noOpVerified = false
+        var noOpInputsVerified = false
+        var noOpWindowVerified = false
+        var nativeWindowVerified = false
+        var fullSnapshot: P0ContentPolicy.Snapshot? = null
         var windowBudget: P0WindowBudget? = null
         var windowFraction: Float? = null
         var collectionSame: Boolean? = null; var inputsSame: Boolean? = null
@@ -286,6 +298,16 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     host.access.number(ambient, "mStackEndHeight") == target &&
                     host.access.number(ambient, "mStackHeight") == host.interpolated(p.stack, target, fraction)
                 if (p.windowVerified != true) invalidate("W_window_unverified")
+            } else if (f?.skip == "no_op" && f.windowBudget != null) {
+                val target = f.originalIntrinsic
+                val fraction = (p.fraction as? Number)?.toFloat()
+                val ambient = host.ambient(p.stack)
+                f.nativeWindowVerified = completed && p.parent == null && p.entryBranch == "intrinsic" &&
+                    p.callerVerified && p.actualReads == 1 && p.directReads == 1 && (p.real as? Number)?.toFloat() == target &&
+                    target != null && fraction != null && branch(p.stack) == "intrinsic" &&
+                    host.access.number(ambient, "mStackEndHeight") == target &&
+                    host.access.number(ambient, "mStackHeight") == host.interpolated(p.stack, target, fraction)
+                p.windowVerified = f.nativeWindowVerified
             } else if (p.update == null && s?.recovery?.dirty == true && p.entryBranch == "intrinsic") {
                 invalidate("W_not_observed")
             }
@@ -379,6 +401,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             f.peakItem = full.peak; f.peakIndex = full.peakIndex; f.hugeCount = full.hugeCount
             full.inputIssue?.let { f.inputIssue = it; f.skip = it; return original }
             val afterFull = host.snapshot(f.stack)
+            f.fullSnapshot = afterFull
             afterFull.inputIssue?.let { f.inputIssue = it; f.skip = it; return original }
             f.collectionSame = f.collectionSame == true && beforeFull.collectionSame(afterFull)
             f.inputsSame = f.inputsSame == true && beforeFull.inputsSame(afterFull)
@@ -388,7 +411,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             f.fHeight = full.height(requireNotNull(f.saveSpace))
             val choice = P0ContentPolicy.choose(v, f.fHeight, f.collectionSame == true && f.inputsSame == true, validA)
             f.skip = if (f.invalidated) "update_reentry" else if (!full.complete) "traversal_incomplete" else choice.reason
-            if (full.complete && choice.applied) {
+            if (full.complete && (choice.applied || choice.reason == "no_op")) {
                 // Revalidate after the fresh sequence, before replacing computeHeight's result.
                 // Never preserve a numeric height from a previous frame or bridge A-unready.
                 if (f.frozenEnd != null && (!frozenPhaseMatches(f) ||
@@ -401,9 +424,12 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                         ?: run { f.skip = "invalid_full_intrinsic"; return original }
                     f.windowBudget = P0WindowBudget(f.id, requireNotNull(f.originalIntrinsic), fullIntrinsic, afterFull)
                 }
-                f.applied = true
-                f.state?.recovery?.applied()
-                return f.fHeight
+                if (choice.applied) {
+                    f.applied = true
+                    f.state?.recovery?.applied()
+                    return f.fHeight
+                }
+                return original // F==V: retain the original return, but keep this round's proof.
             }
             return original
         } catch (_: Exception) { f.skip = "f_evaluation_failed"; return original }
@@ -423,6 +449,33 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                     f.windowBudget?.matches(host.snapshot(f.stack)) == true &&
                     host.access.number(host.ambient(f.stack), "mStackEndHeight") == f.frozenEnd
                 } catch (_: Exception) { false } catch (_: LinkageError) { false }
+            }
+            if (windowEnabled && f.skip == "no_op") {
+                try {
+                    val inputsVerified = f.sequenceComplete == true && f.collectionSame == true &&
+                        f.inputsSame == true && f.originalV == f.fHeight && f.fullSnapshot?.let {
+                            val latest = host.snapshot(f.stack)
+                            it.inputIssue == null && latest.inputIssue == null && it.inputsSame(latest)
+                        } == true
+                    val windowVerified = if (f.frozenEnd != null) f.frozenVerified else {
+                        val value = f.originalIntrinsic
+                        val fraction = f.windowFraction
+                        val ambient = host.ambient(f.stack)
+                        f.nativeWindowVerified && value != null && fraction != null && branch(f.stack) == "intrinsic" &&
+                            host.access.number(ambient, "mStackEndHeight") == value &&
+                            host.access.number(ambient, "mStackHeight") == host.interpolated(f.stack, value, fraction)
+                    }
+                    f.noOpInputsVerified = inputsVerified
+                    f.noOpWindowVerified = windowVerified
+                    f.contentVerified = completed && !stale && !f.invalidated &&
+                        contentCommitted(f, f.originalIntrinsic, f.id)
+                    f.noOpVerified = f.contentVerified && !f.wMiss && f.state?.capability == true &&
+                        f.recoveryPendingAtDecision == false && s?.pending == false && inputsVerified && windowVerified
+                    if (f.noOpVerified) {
+                        s?.acceptEquivalent(true)
+                    } else f.frozenVerified = false
+                } catch (_: Exception) { f.frozenVerified = false }
+                catch (_: LinkageError) { f.frozenVerified = false }
             }
             if (windowEnabled && f.applied && ((!f.frozenVerified && f.wApplied == 0) || f.wMiss)) {
                 s?.invalidate(if (f.wMiss) "W_miss" else "W_not_observed")
@@ -446,11 +499,31 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 }
             }
             if (f.skip == "none" && !f.applied && f.direct == 0) f.skip = if (f.computes == 0) "no_compute" else "no_direct_compute"
-            if (s != null && (s.dirty || s.pending) && (!completed || stale || f.invalidated || !f.applied)) {
+            if (s != null && (s.dirty || s.pending) && (!completed || stale || f.invalidated || (!f.applied && !f.noOpVerified))) {
                 s.invalidate(if (!completed) "host_throw" else if (stale) "A_or_session_unready" else f.skip)
             }
             safe {
                 val after = host.contentValues(f.stack)
+                var inputDelta = "inputDelta=disabled"
+                if (windowEnabled && BuildConfig.P0_TRACE) {
+                    inputDelta = f.state?.heightTrace?.observe(f.id,
+                        if (f.fullSnapshot != null) "full_exit" else "entry_only", f.fullSnapshot ?: f.snapshot)
+                        ?: "inputDelta=no_owner"
+                    if (f.state?.heightTrace?.changed == true) P0HeightInputTrace.output.record(
+                        "pid=${android.os.Process.myPid()} t=${android.os.SystemClock.elapsedRealtime()} " +
+                            "owner=${System.identityHashCode(f.stack)} sessionId=${f.readiness?.sessionId} updateCallId=${f.id} " +
+                            "reason=${f.skip} originalV=${f.originalV} fHeight=${f.fHeight} $inputDelta",
+                    ) { android.util.Log.i("MiquidAssP0Resume", it) }
+                    P0FirstDragTrace.process.record(System.identityHashCode(f.stack),
+                        "event=content t=${android.os.SystemClock.elapsedRealtime()} pid=${android.os.Process.myPid()} " +
+                            "owner=${System.identityHashCode(f.stack)} sessionId=${f.readiness?.sessionId} updateCallId=${f.id} " +
+                            "reason=${f.skip} aReadiness=${f.readiness?.readiness} stale=$stale pending=${s?.pending} " +
+                            "fApplied=${f.applied} noOpVerified=${f.noOpVerified} noOpInputsVerified=${f.noOpInputsVerified} noOpWindowVerified=${f.noOpWindowVerified} contentCommitVerified=${f.contentVerified} " +
+                            "frozenMode=${f.frozenMode?.name ?: "none"} frozenWindowVerified=${f.frozenVerified} " +
+                            "originalV=${f.originalV} fHeight=${f.fHeight} sequenceComplete=${f.sequenceComplete} seqItemCount=${f.sequenceCount} " +
+                            "$inputDelta ${host.render(f.before, "Before")} ${host.render(after, "After")}",
+                    ) { android.util.Log.i("MiquidAssP0Resume", it) }
+                }
                 if (windowEnabled && BuildConfig.P0_TRACE && !P0MismatchTrace.branchProcess.exhausted) {
                     // Only existing frame fields and the before/after maps read for p0.content.
                     // No getter, range read, layout or height traversal is added by trace.
@@ -467,13 +540,13 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                             "interactive=${f.interactive ?: "unknown"} swipingUp=${f.swipingUp ?: "unknown"} " +
                             "flinging=${f.flinging ?: "unknown"} flingRequired=${f.flingRequired ?: "unknown"} " +
                             "originalV=${f.originalV ?: "unknown"} fHeight=${f.fHeight ?: "unknown"} " +
-                            "frozenMode=${f.frozenMode?.name ?: "none"} contentCommitVerified=${f.contentVerified} ${host.render(f.before, "Before")} ${host.render(after, "After")}",
+                            "frozenMode=${f.frozenMode?.name ?: "none"} noOpVerified=${f.noOpVerified} contentCommitVerified=${f.contentVerified} $inputDelta ${host.render(f.before, "Before")} ${host.render(after, "After")}",
                     )) { android.util.Log.i("MiquidAssP0Resume", it) }
                 }
                 record(f, "p0.gate", "component=F result=${if (f.applied) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${f.skip} eligible=${f.readiness?.readiness != "unready" && f.readiness != null}")
-                record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if (f.applied && f.frozenVerified && !f.wMiss) "host_frozen" else if (f.applied && f.wApplied > 0 && !f.wMiss) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
+                record(f, "p0.gate", "component=group result=${if (!windowEnabled) "partial" else if (s?.pending == true) "restore_pending" else if ((f.applied || f.noOpVerified) && f.frozenVerified && !f.wMiss) "host_frozen" else if (f.noOpVerified || (f.applied && f.wApplied > 0 && !f.wMiss)) "ok" else "skipped"} action=${if (s?.pending == true) "disable" else "none"} reason=${if (!windowEnabled) "stage2_w_probe_only" else if (s?.pending == true) s.cause else f.skip} wApplied=${f.wApplied > 0} wReads=${f.wReads} wMiss=${f.wMiss} budgetCommitted=${f.state?.budget != null}")
                 record(f, "p0.content", "phase=update_exit completed=$completed fApplied=${f.applied} fFallback=${f.skip} " +
-                    "aReadiness=${f.readiness?.readiness ?: "unready"} heightInputIssue=${f.inputIssue ?: "none"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} frozenMode=${f.frozenMode?.name ?: "none"} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified} beforeSource=update_entry " +
+                    "aReadiness=${f.readiness?.readiness ?: "unready"} heightInputIssue=${f.inputIssue ?: "none"} wCapabilityAtEntry=${f.capabilityAtEntry} wCapabilityVerified=${f.state?.capability == true} frozenMode=${f.frozenMode?.name ?: "none"} frozenWindowVerified=${f.frozenVerified} contentCommitVerified=${f.contentVerified} noOpVerified=${f.noOpVerified} noOpInputsVerified=${f.noOpInputsVerified} noOpWindowVerified=${f.noOpWindowVerified} nativeWindowVerified=${f.nativeWindowVerified} beforeSource=update_entry " +
                     "${host.render(f.before, "Before")} ${host.render(after, "After")} clampCalls=${f.clampCalls} clampObservedY=${f.clampedY ?: "unknown"} " +
                     "contentNotifications=${f.contentNotifications} notifiedHeight=${f.notifiedHeight ?: "unknown"}")
                 record(f, "p0.compute.v", "component=F limit=${host.int(f.stack, "mMaxDisplayedNotifications")} originalVHeight=${f.originalV ?: "unknown"} " +
@@ -510,14 +583,7 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             }
             if (windowEnabled) safe("refresh_classification") {
                 val state = f.state ?: return@safe
-                val noExpansionNeeded = f.skip == "no_op" && f.sequenceComplete == true &&
-                    f.collectionSame == true && f.inputsSame == true && f.originalV == f.fHeight &&
-                    f.snapshot?.let { before ->
-                        val after = host.snapshot(f.stack)
-                        before.inputIssue == null && after.inputIssue == null && before.inputsSame(after)
-                    } == true
-                val noOpCommitted = completed && !stale && !f.invalidated && noExpansionNeeded &&
-                    contentCommitted(f, f.originalIntrinsic, f.id)
+                val noOpCommitted = f.noOpVerified
                 val now = ready(f.stack)
                 val active = completed && !stale && !f.invalidated && now != null && now.token === state.token &&
                     now.readiness != "unready" && branch(f.stack) == "intrinsic"
@@ -533,6 +599,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
                 if (state.refreshResult != P0ContentRefresh.Result.READY) state.refresh.request()
                 else state.refresh.observeReady()
                 val mode = when {
+                    f.noOpVerified && f.frozenVerified -> "fresh_equivalent_host_frozen"
+                    f.noOpVerified -> "fresh_equivalent"
                     f.applied && f.frozenVerified -> "fresh_F_host_frozen"
                     f.applied && state.budget != null && !f.wMiss -> "fresh_FW"
                     f.applied -> "F_restore_pending"
@@ -558,6 +626,8 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         val intrinsic = host.nssl.getDeclaredMethod("getIntrinsicContentHeight")
         val drag = if (windowEnabled) host.nssl.getDeclaredMethod("setIsBeingDragged",
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType) else null
+        val touch = if (windowEnabled && BuildConfig.P0_TRACE)
+            host.nssl.getDeclaredMethod("onScrollTouch", MotionEvent::class.java) else null
         val viewHeight = host.contentView.getDeclaredMethod("getViewHeight", intType, Boolean::class.javaPrimitiveType)
         val clamp = host.nssl.getDeclaredMethod("clampScrollPosition")
         val notify = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayoutControllerInjectorImpl")
@@ -565,9 +635,40 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
         val scroll = host.nssl.getDeclaredMethod("setOwnScrollY", Boolean::class.javaPrimitiveType,
             Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, intType)
         return engine.transaction("p0.stage$stage") {
+            if (touch != null) scopedAfter(touch, "first-drag-trace", { chain ->
+                val stack = chain.thisObject as ViewGroup
+                if (!mainThread() || !states.containsKey(stack)) null else {
+                    val frame = Touch(System.identityHashCode(stack), (chain.getArg(0) as MotionEvent).actionMasked, touches.get())
+                    touches.set(frame)
+                    if (frame.parent == null && frame.action == MotionEvent.ACTION_MOVE) safe("drag_trace_begin") {
+                        P0FirstDragTrace.process.begin(frame.owner,
+                            "pid=${android.os.Process.myPid()} t=${android.os.SystemClock.elapsedRealtime()} nativeDragged=${states[stack]?.nativeDragged ?: "unknown"}",
+                        ) { android.util.Log.i("MiquidAssP0Resume", it) }
+                    }
+                    frame
+                }
+            }, { _, _, original -> original }, { _, frame, completed ->
+                if (frame != null) try {
+                    if (frame.parent == null) safe("drag_trace_exit") {
+                        val sink: (String) -> Unit = { android.util.Log.i("MiquidAssP0Resume", it) }
+                        if (frame.action == MotionEvent.ACTION_MOVE) P0FirstDragTrace.process.moveExit(frame.owner, completed, sink)
+                        if (!completed || frame.action == MotionEvent.ACTION_UP || frame.action == MotionEvent.ACTION_CANCEL)
+                            P0FirstDragTrace.process.end(frame.owner,
+                                if (!completed) "host_throw" else if (frame.action == MotionEvent.ACTION_UP) "up" else "cancel", sink)
+                    }
+                } finally { touches.set(frame.parent) }
+            })
             // The native MOVE path calls this setter before reading getScrollRange().
             // Only refresh a pending content budget; never replace touch handling or scroll fields.
             if (drag != null) after(drag, "content-before-drag") { chain, original ->
+                if (mainThread() && BuildConfig.P0_TRACE) safe("drag_setter_trace") {
+                    val stack = chain.thisObject as ViewGroup
+                    states[stack]?.nativeDragged = chain.getArg(0) == true
+                    P0FirstDragTrace.process.record(System.identityHashCode(stack),
+                        "event=native_drag_set pid=${android.os.Process.myPid()} t=${android.os.SystemClock.elapsedRealtime()} " +
+                            "owner=${System.identityHashCode(stack)} dragging=${chain.getArg(0)} withinMove=${touches.get()?.let { it.owner == System.identityHashCode(stack) && it.action == MotionEvent.ACTION_MOVE } == true}",
+                    ) { android.util.Log.i("MiquidAssP0Resume", it) }
+                }
                 if (mainThread() && chain.getArg(0) == true) {
                     try { refreshContent(chain.thisObject as ViewGroup, "host_drag_start") }
                     catch (error: Exception) { engine.failure("p0.drag-content-refresh", error) }
@@ -699,10 +800,10 @@ internal class P0ContentHook(private val engine: BaseHook, private val a: P0Stag
             }
         }?.let { handles ->
             safe("install_marker") {
-                android.util.Log.i("MiquidAssP0Resume", "event=installed pid=${android.os.Process.myPid()} stage=$stage diagRevision=${P0Diagnostics.revision(stage)} traceEnabled=${BuildConfig.P0_TRACE} traceRing=32 traceLimit=128 branchTraceLimit=128 tag=MiquidAssP0Resume contentLimit=24 refreshLimit=48 errorLimit=8")
+                android.util.Log.i("MiquidAssP0Resume", "event=installed pid=${android.os.Process.myPid()} stage=$stage diagRevision=${P0Diagnostics.revision(stage)} traceEnabled=${BuildConfig.P0_TRACE} traceRing=32 traceLimit=128 branchTraceLimit=128 firstDragLimit=128 heightTraceRows=64 tag=MiquidAssP0Resume contentLimit=24 refreshLimit=48 errorLimit=8")
             }
             engine.log("p0 stage=$stage diagRevision=${P0Diagnostics.revision(stage)} enabledComponents=${if (windowEnabled) "AFW" else "AF"} wProbeOnly=${!windowEnabled} wApplied=false installed=true experiment=true")
-            AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); frameworkCaches.remove(); states.clear() }
+            AutoCloseable { handles.close(); geometry.close(); updates.remove(); probes.remove(); touches.remove(); frameworkCaches.remove(); states.clear() }
         }
     }
 }

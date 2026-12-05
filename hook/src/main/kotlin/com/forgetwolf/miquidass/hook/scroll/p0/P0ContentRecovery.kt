@@ -15,6 +15,13 @@ internal class P0ContentRecovery {
     fun inherit(previous: P0ContentRecovery) {
         if (previous.dirty || previous.pending) { dirty = true; pending = true; cause = "owner_changed" }
     }
+    /** Fresh F==V plus current content/window proof removes no numeric value from the host.
+     * Never use equivalence to discharge an already pending rollback obligation. */
+    fun acceptEquivalent(verified: Boolean): Boolean {
+        if (!verified || pending) return false
+        dirty = false; cause = "none"
+        return true
+    }
     fun observeHostRestore(verified: Boolean): Boolean {
         if (!pending || !verified) return false
         dirty = false; pending = false; cause = "none"

@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class P0ContentRecoveryTest {
+    @Test fun verifiedEquivalenceClearsOnlyHealthyDirtyBookkeeping() {
+        val r = P0ContentRecovery(); r.applied()
+        assertTrue(r.acceptEquivalent(true))
+        assertFalse(r.dirty); assertFalse(r.pending)
+    }
+    @Test fun equivalenceNeverClearsAnExistingRollbackObligation() {
+        val r = P0ContentRecovery(); r.applied(); r.invalidate("window_failed")
+        assertFalse(r.acceptEquivalent(true))
+        assertTrue(r.dirty); assertTrue(r.pending); assertEquals("window_failed", r.cause)
+    }
+    @Test fun unverifiedEquivalenceCannotDiscardAppliedHeightState() {
+        val r = P0ContentRecovery(); r.applied()
+        assertFalse(r.acceptEquivalent(false)); assertTrue(r.dirty)
+    }
     @Test fun noAppliedHeightNeedsNoFakeRestore() {
         val r = P0ContentRecovery(); r.invalidate("exit")
         assertFalse(r.pending); assertFalse(r.observeHostRestore(true))
