@@ -41,7 +41,8 @@ internal class H4PositionConsumerAdapter(
                 access.number(ambient, "mOverScrollBottomAmount") > 0f ||
                 access.number(ambient, "mFractionToShade") != 0f ||
                 access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") == true
-            val top = (access.call(owner.stack, "getTopPadding") as Number).toInt()
+            // VM origin and strategy targets use root coordinates. A stale NSSL padding is not the source.
+            val top = access.number(owner.bounds, "top").toInt()
             val own = (access.call(owner.stack, "getOwnScrollY") as Number).toInt()
             val range = (access.call(owner.stack, "getScrollRange") as Number).toInt()
             val ordinary = access.field(ambient, "mStatusBarState") == 1 &&
@@ -120,7 +121,7 @@ internal class H4PositionConsumerAdapter(
             after(vmType.getDeclaredMethod("positionWithoutMinScrollRange", Float::class.javaPrimitiveType!!), "paired-origin") { chain, original ->
                 val vm = requireNotNull(chain.thisObject)
                 if (scope.active) scope.current(vm)?.position?.origin?.toFloat() ?: original
-                // State/prediction readers outside a position callback still use the selected local origin.
+                // State/prediction readers use the same root source, without a downstream publication gate.
                 else select(vm)?.let { access.number(it.bounds, "top") } ?: original
             }
         } ?: return null

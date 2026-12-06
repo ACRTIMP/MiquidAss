@@ -4,13 +4,17 @@ package com.forgetwolf.miquidass.hook.placement.anchor
 internal object H4AnchorPolicy {
     data class Space(val top: Float, val bottom: Float)
     fun space(top: Float, bottom: Float): Space? =
-        if (top.isFinite() && bottom.isFinite() && top > 0f && bottom > top) Space(top, bottom) else null
+        if (top.isFinite() && bottom.isFinite() && top > 0f && bottom > top &&
+            top.toDouble() <= Int.MAX_VALUE.toDouble()) Space(top, bottom) else null
 
-    /** Shared top may differ from raw top: accept the host conversion, not a guessed offset. */
-    fun layoutTop(space: Space, rawTop: Float, rawBottom: Float, sharedTop: Float,
-                  sharedBottom: Float, actualPadding: Int): Int? =
-        if (rawTop == space.top && rawBottom == space.bottom && sharedBottom == space.bottom &&
-            sharedTop.isFinite() && sharedTop >= 0f && sharedTop.toDouble() <= Int.MAX_VALUE.toDouble() &&
-            actualPadding == sharedTop.toInt()) actualPadding else null
+    /** Original bounds callback inputs, before raw/Shared publications diverge. */
+    fun producerSpace(showing: Boolean, clockTop: Float, bottom: Float): Space? =
+        if (showing) space(clockTop, bottom) else null
+
+    /** The inspected Shared transform subtracts its current paddingTopDimen, not scrim or a fixed dp. */
+    fun localTop(space: Space, paddingTopDimen: Int): Int? {
+        val top = space.top - paddingTopDimen.toFloat()
+        return if (top.isFinite() && top >= 0f && top.toDouble() <= Int.MAX_VALUE.toDouble()) top.toInt() else null
+    }
 
 }
