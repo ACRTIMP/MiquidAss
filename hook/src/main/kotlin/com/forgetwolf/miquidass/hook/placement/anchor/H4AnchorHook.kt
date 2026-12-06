@@ -15,7 +15,6 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 /** H4 algorithms with top-down space inputs. No H3 capacity, A gate or F/W return replacement. */
 internal class H4AnchorHook(private val engine: BaseHook, private val disableScroll: Boolean) {
     private val access = HostAccess()
-    private val numberOwners = H4StrategyOwnerScope()
     private var reports = 0
     private val sharedBounds = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<Any>>())
     private lateinit var localBounds: Constructor<*>
@@ -79,48 +78,17 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
     fun install(loader: ClassLoader): AutoCloseable? {
         val flows = HostFlows(loader)
         val factory = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel\$\$ExternalSyntheticLambda0")
-        val vmType = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel")
-        val info = loader.loadClass("com.miui.systemui.notification.view.KeyguardNotifStackStatusInfo")
         val capacity = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
         val floatType = Float::class.javaPrimitiveType!!
         val boundsType = loader.loadClass("com.android.systemui.common.shared.model.NotificationContainerBounds")
         val constructBounds = boundsType.getDeclaredConstructor(floatType, floatType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
         localBounds = loader.loadClass("com.miui.systemui.notification.model.NotificationContainerBounds")
             .getDeclaredConstructor(floatType, floatType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-        val strategies = listOf("List", "Stack", "Number").map { name ->
-            loader.loadClass("com.miui.systemui.notification.view.strategy.KeyguardNotification${name}StateStrategy")
-        }
         val sharedFactory = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewmodel.SharedNotificationContainerViewModel\$\$ExternalSyntheticLambda0")
         val sharedId = sharedFactory.getDeclaredField("\$r8\$classId").apply { isAccessible = true }
         val calculatedTop = loader.loadClass("com.miui.systemui.notification.domain.interactor.NotificationStackingInteractor")
             .getDeclaredMethod("calculateKeyguardNotifTop", floatType, floatType, floatType)
-        // NUMBER has no view field. Both inspected dispatchers carry the actual VM.
-        val countCollector = loader.loadClass("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder\$listenForClickShowList\$\$inlined\$map\$1\$2")
-        val collectorId = countCollector.getDeclaredField("\$r8\$classId").apply { isAccessible = true }
-        val countEmit = countCollector.getDeclaredMethod("emit", Any::class.java, loader.loadClass("kotlin.coroutines.Continuation"))
-        fun selectNumberOwner(vm: Any, inputs: List<Any?>) {
-            val calculator = access.field(vm, "\$\$delegate_0")
-            val strategy = access.lazy(access.field(access.field(calculator, "strategyFactory"), "numberStrategy"))
-            numberOwners.select(vm, strategy, inputs)
-        }
         val installed = engine.transaction("placement.h4-anchor") {
-            observe(vmType.getDeclaredMethod("switchStackStatus", info), "number-mode-owner") { chain, phase ->
-                if (phase == "before") {
-                    numberOwners.enter() // Failed reads mask an enclosing call too.
-                    selectNumberOwner(requireNotNull(chain.thisObject), listOf(chain.getArg(0)))
-                } else numberOwners.exit()
-            }
-            observe(countEmit, "number-count-owner") { chain, phase ->
-                if (phase == "before") {
-                    numberOwners.enter()
-                    val collector = requireNotNull(chain.thisObject)
-                    val pair = chain.getArg(0)
-                    if (collectorId.getInt(collector) == 2 && pair != null) {
-                        selectNumberOwner(access.field(collector, "\$viewModel\$inlined"),
-                            listOf(access.call(pair, "getFirst"), access.call(pair, "getSecond")))
-                    }
-                } else numberOwners.exit()
-            }
             after(sharedFactory.getDeclaredMethod("invoke"), "shared-publication") { chain, original ->
                 val producer = requireNotNull(chain.thisObject)
                 if (sharedId.getInt(producer) == 0 && original != null) {
@@ -152,38 +120,6 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                 }
                 flows.stateIn(flows.combine(inputs, ::select), access.field(owner, "scope"), select(inputs.map(access::value)))
             }
-            after(vmType.getDeclaredMethod("positionWithoutMinScrollRange", floatType), "origin") { chain, original ->
-                val vm = requireNotNull(chain.thisObject)
-                if (selected(vm) != null) geometry(vm)?.top ?: original else original
-            }
-            strategies.forEach { strategy ->
-                for (count in 1..2) {
-                    after(strategy.getDeclaredMethod("calculateTargetYPosition", *Array(count) { info }), "${strategy.simpleName}-$count") { chain, original ->
-                        val receiver = requireNotNull(chain.thisObject)
-                        val vm = if (strategy.simpleName == "KeyguardNotificationNumberStateStrategy") {
-                            numberOwners.owner(receiver, List(count) { chain.getArg(it) })
-                                ?: return@after original
-                        } else vmFromRefactor(access.field(receiver, "view"))
-                        val current = selected(vm)
-                        val native = (original as? Number)?.toFloat()
-                        if (current == null || native == null || !native.isFinite() || native == Float.MAX_VALUE) original else {
-                            val view = current.owner.stack
-                            val ambient = access.field(view, "mAmbientState")
-                            val busy = access.field(view, "mIsBeingDragged") == true || access.field(ambient, "mIsFlinging") == true ||
-                                access.number(ambient, "mOverScrollBottomAmount") > 0f
-                            val unchangedMembers = if (count == 2 && mode(vm) == "LIST") {
-                                (access.call(view, "getChildrenToRemoveAnimated") as Collection<*>).isEmpty() &&
-                                    (access.call(current.owner.refactor, "getChildrenToAddAnimated") as Collection<*>).isEmpty()
-                            } else false
-                            val result = H4AnchorPolicy.target(current.top,
-                                (access.call(view, "getOwnScrollY") as Number).toInt(),
-                                (access.call(view, "getScrollRange") as Number).toInt(),
-                                preserveBrowse = unchangedMembers, busy = busy)
-                            if (result != null && current.owner.stillSelected()) result else original
-                        }
-                    }
-                }
-            }
             after(capacity.getDeclaredMethod("invoke", Any::class.java, Any::class.java), "native-capacity-result") { chain, original ->
                 if (reports < 64) {
                     val binder = access.field(requireNotNull(chain.thisObject), "f\$0")
@@ -206,6 +142,10 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             }
             report("geometry-installed capacity=H4 compact=H4 content=H4 stacking=H4 range=H4 padding=H4 capacitySpace=H4 modes=LIST,STACK,NUMBER legacyAFW=false")
         } ?: return null
+        val consumers = try { H4PositionConsumerAdapter(engine, access) { selected(it)?.owner }.install(loader) }
+            catch (error: Exception) { engine.failure("h4-anchor.consumers", error); null }
+            catch (error: LinkageError) { engine.failure("h4-anchor.consumers-link", error); null }
+        if (consumers == null) { installed.close(); sharedBounds.clear(); return null }
         // Reuse the existing event protocol adapters, without restoring A/F/W or H3 capacity.
         fun eventOwner(refactor: Any): KeyguardPlacementOwner? = selected(vmFromRefactor(refactor), listOnly = true)?.owner
         val events = try { TopEventTargetAdapter(engine, access).install(loader, ::eventOwner) }
@@ -215,12 +155,12 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             catch (error: Exception) { engine.failure("h4-anchor.fling", error); null }
             catch (error: LinkageError) { engine.failure("h4-anchor.fling-link", error); null }
         if (events == null || flings == null) {
-            flings?.close(); events?.close(); installed.close(); sharedBounds.clear()
+            flings?.close(); events?.close(); consumers.close(); installed.close(); sharedBounds.clear()
             return null
         }
-        report("installed events=true fling=true legacyAFW=false")
+        report("installed consumers=paired events=true fling=true legacyAFW=false")
         return AutoCloseable {
-            try { flings.close() } finally { try { events.close() } finally { installed.close(); sharedBounds.clear(); numberOwners.clear() } }
+            try { flings.close() } finally { try { events.close() } finally { try { consumers.close() } finally { installed.close(); sharedBounds.clear() } } }
         }
     }
 }

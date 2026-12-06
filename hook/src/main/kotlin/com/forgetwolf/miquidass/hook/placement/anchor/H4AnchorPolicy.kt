@@ -1,7 +1,5 @@
 package com.forgetwolf.miquidass.hook.placement.anchor
 
-import com.forgetwolf.miquidass.hook.placement.port.TopEventTargetPolicy
-
 /** Geometry selection and event intent only. Capacity, padding and range math stays in H4. */
 internal object H4AnchorPolicy {
     data class Space(val top: Float, val bottom: Float)
@@ -15,11 +13,4 @@ internal object H4AnchorPolicy {
             sharedTop.isFinite() && sharedTop >= 0f && sharedTop.toDouble() <= Int.MAX_VALUE.toDouble() &&
             actualPadding == sharedTop.toInt()) actualPadding else null
 
-    /** Reuse the inspected host argument protocol, including its negative-scroll reset order. */
-    fun target(top: Int, own: Int, range: Int, preserveBrowse: Boolean, busy: Boolean): Float? {
-        if (busy) return null
-        return TopEventTargetPolicy.decide(
-            if (preserveBrowse) TopEventTargetPolicy.Event.HANDS_UP else TopEventTargetPolicy.Event.CLICK_SHOW_LIST,
-            top, own, range).target
-    }
 }
