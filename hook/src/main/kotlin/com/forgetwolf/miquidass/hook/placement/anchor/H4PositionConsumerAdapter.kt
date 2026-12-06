@@ -12,6 +12,12 @@ internal class H4PositionConsumerAdapter(
     private val select: (Any) -> KeyguardPlacementOwner?,
 ) {
     private val scope = H4ConsumerScope()
+    private var screenReports = 0
+    @Synchronized private fun screenReport(message: String) {
+        if (screenReports >= 32) return
+        screenReports++
+        engine.log("anchor.h4 screen $message")
+    }
 
     fun install(loader: ClassLoader): AutoCloseable? {
         val vmType = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerViewModel")
@@ -26,7 +32,10 @@ internal class H4PositionConsumerAdapter(
 
         fun position(vm: Any, refactor: Any, kind: H4PositionPolicy.Consumer, preserve: Boolean,
                      animationOwner: Boolean = false): H4PositionPolicy.Position? {
-            val owner = select(vm) ?: return null
+            val owner = select(vm) ?: run {
+                if (kind == H4PositionPolicy.Consumer.SCREEN) screenReport("outcome=host reason=selection vm=${System.identityHashCode(vm)}")
+                return null
+            }
             if (owner.refactor !== refactor || access.lazy(access.field(refactor, "nssl")) !== owner.stack) return null
             val injector = access.field(access.call(owner.stack, "getNsslInjector"), "nsslControllerInjector")
             if (access.lazy(access.field(injector, "notifContainerViewModel")) !== vm) return null
@@ -36,11 +45,14 @@ internal class H4PositionConsumerAdapter(
                     access.lazy(access.field(animator, "layout")) !== refactor) return null
             }
             val ambient = access.field(owner.stack, "mAmbientState")
-            val busy = access.field(owner.stack, "mIsBeingDragged") == true ||
-                access.field(ambient, "mIsFlinging") == true ||
-                access.number(ambient, "mOverScrollBottomAmount") > 0f ||
-                access.number(ambient, "mFractionToShade") != 0f ||
-                access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") == true
+            val dragging = access.field(owner.stack, "mIsBeingDragged") == true
+            val flinging = access.field(ambient, "mIsFlinging") == true
+            val bottom = access.number(ambient, "mOverScrollBottomAmount")
+            val fraction = access.number(ambient, "mFractionToShade")
+            val bypass = access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") == true
+            val busy = H4PositionPolicy.blocked(kind, dragging, flinging, bottom > 0f, fraction != 0f, bypass)
+            if (kind == H4PositionPolicy.Consumer.SCREEN)
+                screenReport("outcome=${if (busy) "host" else "eligible"} vm=${System.identityHashCode(vm)} dragging=$dragging flinging=$flinging bottom=$bottom fraction=$fraction bypass=$bypass")
             // VM origin and strategy targets use root coordinates. A stale NSSL padding is not the source.
             val top = access.number(owner.bounds, "top").toInt()
             val own = (access.call(owner.stack, "getOwnScrollY") as Number).toInt()

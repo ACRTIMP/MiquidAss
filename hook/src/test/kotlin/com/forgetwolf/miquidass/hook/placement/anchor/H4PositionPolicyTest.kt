@@ -63,6 +63,20 @@ class H4PositionPolicyTest {
         }
     }
 
+    @Test fun screenOwnsPanelAnimationButStillRespectsUserAndShadeOwnership() {
+        for (kind in H4PositionPolicy.Consumer.entries) {
+            assertEquals(kind != H4PositionPolicy.Consumer.SCREEN,
+                H4PositionPolicy.blocked(kind, false, true, false, false, false))
+            assertTrue(H4PositionPolicy.blocked(kind, true, false, false, false, false))
+            assertTrue(H4PositionPolicy.blocked(kind, false, false, true, false, false))
+            assertTrue(H4PositionPolicy.blocked(kind, false, false, false, true, false))
+            assertTrue(H4PositionPolicy.blocked(kind, false, false, false, false, true))
+        }
+        val busy = H4PositionPolicy.blocked(H4PositionPolicy.Consumer.SCREEN, false, true, false, false, false)
+        val p = H4PositionPolicy.decide(H4PositionPolicy.Consumer.SCREEN, 300, 120, 500, false, busy)!!
+        assertEquals(0, screen(p, 120))
+    }
+
     @Test fun busyOrInvalidInputsKeepBothParametersNative() {
         for (kind in H4PositionPolicy.Consumer.entries) {
             assertNull(H4PositionPolicy.decide(kind, 300, 120, 0, false, true))

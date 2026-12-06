@@ -18,6 +18,28 @@ class H4AnchorPolicyTest {
         assertNull(H4AnchorPolicy.localTop(space, 301))
     }
 
+    @Test fun gesturesRequireTheCompletedHostPairAndAppliedPadding() {
+        val source = H4AnchorPolicy.Space(300.75f, 1300f)
+        val local = H4AnchorPolicy.Space(250.75f, 1300f)
+        val published = H4AnchorPolicy.sharedPublication(true, source, 50, local)!!
+        // NSSL.updateTopPadding truncates the host float; a nonzero margin stays part of the pair.
+        assertEquals(250, H4AnchorPolicy.gestureTop(source, published, 250))
+        assertNull(H4AnchorPolicy.gestureTop(source, published, 300))
+        assertNull(H4AnchorPolicy.gestureTop(source.copy(top = 301f), published, 250))
+        assertNull(H4AnchorPolicy.gestureTop(source.copy(bottom = 1400f), published, 250))
+    }
+
+    @Test fun sharedPairsRejectMixedPublicationsAndNonKeyguardBranches() {
+        val source = H4AnchorPolicy.Space(300f, 1300f)
+        val local = H4AnchorPolicy.Space(250f, 1300f)
+        assertNull(H4AnchorPolicy.sharedPublication(false, source, 50, local))
+        assertNull(H4AnchorPolicy.sharedPublication(true, source, 80, local))
+        assertNull(H4AnchorPolicy.sharedPublication(true, source, 50, local.copy(bottom = 1200f)))
+        assertNull(H4AnchorPolicy.sharedPublication(true, source, 301, local.copy(top = -1f)))
+        assertNull(H4AnchorPolicy.sharedPublication(true, source, 50, local.copy(top = Float.NaN)))
+        assertNotNull(H4AnchorPolicy.sharedPublication(true, source, 300, local.copy(top = 0f)))
+    }
+
     @Test fun nonKeyguardAndInvalidInputsKeepTheHostProducerBranch() {
         assertNull(H4AnchorPolicy.producerSpace(false, 300f, 1300f))
         assertNull(H4AnchorPolicy.producerSpace(true, 0f, 1300f))

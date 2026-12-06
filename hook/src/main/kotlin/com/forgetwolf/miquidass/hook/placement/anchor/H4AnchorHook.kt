@@ -15,7 +15,11 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 internal class H4AnchorHook(private val engine: BaseHook, private val disableScroll: Boolean) {
     private val access = HostAccess()
     private var reports = 0
-    private val sharedModels = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<Any>>())
+    private data class SharedPublication(
+        val shared: WeakReference<Any>, val refactor: WeakReference<Any>, val stack: WeakReference<Any>,
+        val geometry: H4AnchorPolicy.SharedPublication,
+    )
+    private val sharedPublications = Collections.synchronizedMap(WeakHashMap<Any, SharedPublication>())
     private lateinit var localBounds: Constructor<*>
     private val reportedSkips = mutableSetOf<String>()
     @Synchronized private fun skip(reason: String): Selected? {
@@ -35,34 +39,49 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
     }
     private fun vmFromRefactor(refactor: Any): Any = vmFromStack(access.lazy(access.field(refactor, "nssl")))
     private fun mode(vm: Any) = (access.value(access.field(access.field(vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name
-    private fun geometry(vm: Any): H4AnchorPolicy.Space? {
-        if (access.value(access.call(vm, "isShowingKeyguardNotification")) != true) return null
-        if (mode(vm) !in setOf("LIST", "STACK", "NUMBER")) return null
+    private fun geometry(vm: Any, diagnose: Boolean = false): H4AnchorPolicy.Space? {
+        val showing = access.value(access.call(vm, "isShowingKeyguardNotification"))
+        if (showing != true) {
+            if (diagnose) skip("geometry-showing value=$showing")
+            return null
+        }
+        val currentMode = mode(vm)
+        if (currentMode !in setOf("LIST", "STACK", "NUMBER")) {
+            if (diagnose) skip("geometry-mode value=$currentMode")
+            return null
+        }
         val repository = access.lazy(access.field(vm, "keyguardRepository"))
         val keyguard = access.lazy(access.field(repository, "keyguardInteractor"))
         val bounds = access.value(access.value(access.field(keyguard, "notificationContainerBounds\$delegate")))
-        return H4AnchorPolicy.space(access.number(bounds, "top"),
-            (access.value(access.call(repository, "getNotificationBottomOnKeyguard")) as Number).toFloat())
+        val top = access.number(bounds, "top")
+        val bottom = (access.value(access.call(repository, "getNotificationBottomOnKeyguard")) as Number).toFloat()
+        return H4AnchorPolicy.space(top, bottom).also {
+            if (it == null && diagnose) skip("geometry-invalid-space top=$top bottom=$bottom")
+        }
     }
     private data class Selected(val owner: KeyguardPlacementOwner, val top: Int)
     /** Root geometry is a source, not an acknowledgement of downstream Flow publication. */
     private fun selected(vm: Any, listOnly: Boolean = false): Selected? {
         if (listOnly && (disableScroll || mode(vm) != "LIST")) return null
-        val space = geometry(vm) ?: return skip("geometry-unavailable")
+        val space = geometry(vm, diagnose = true) ?: return null
         val hostRefactor = refactor(vm)
         val view = stack(vm)
         // updateTop/fling consume NSSL-local padding; VM/position consumers use root coordinates.
-        val sharedVm = if (listOnly) sharedModels[vm]?.get() ?: return skip("shared-model-unobserved") else null
-        val margin = sharedVm?.let { (access.value(access.field(it, "paddingTopDimen")) as Number).toInt() }
-        val top = if (margin != null) H4AnchorPolicy.localTop(space, margin)
-            ?: return skip("invalid-local-origin") else space.top.toInt()
-        if (listOnly && (access.call(view, "getTopPadding") as Number).toInt() != top)
-            return skip("gesture-padding-transition")
+        val publication = if (listOnly) sharedPublications[vm]
+            ?: return skip("shared-transform-unobserved") else null
+        if (publication != null && (publication.shared.get() == null ||
+            publication.refactor.get() !== hostRefactor || publication.stack.get() !== view))
+            return skip("shared-transform-owner-changed")
+        if (publication != null && publication.geometry.source != space)
+            return skip("shared-transform-source-transition")
+        val top = if (publication != null) H4AnchorPolicy.gestureTop(space, publication.geometry,
+            (access.call(view, "getTopPadding") as Number).toInt())
+            ?: return skip("gesture-padding-transition") else space.top.toInt()
         val bounds = localBounds.newInstance(if (listOnly) top.toFloat() else space.top, space.bottom, false)
         val owner = KeyguardPlacementOwner(vm, hostRefactor, view, bounds, {
             refactor(vm) === hostRefactor && stack(vm) === view && geometry(vm) == space &&
-                (!listOnly || (sharedModels[vm]?.get() === sharedVm &&
-                    (access.value(access.field(requireNotNull(sharedVm), "paddingTopDimen")) as Number).toInt() == margin &&
+                (!listOnly || (sharedPublications[vm] === publication &&
+                    publication?.shared?.get() != null &&
                     (access.call(view, "getTopPadding") as Number).toInt() == top))
         }, ::report)
         return Selected(owner, top)
@@ -89,19 +108,30 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
         val constructBounds = boundsType.getDeclaredConstructor(floatType, floatType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
         localBounds = loader.loadClass("com.miui.systemui.notification.model.NotificationContainerBounds")
             .getDeclaredConstructor(floatType, floatType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }
-        val sharedFactory = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewmodel.SharedNotificationContainerViewModel\$\$ExternalSyntheticLambda0")
-        val sharedId = sharedFactory.getDeclaredField("\$r8\$classId").apply { isAccessible = true }
+        val sharedTransform = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewmodel.SharedNotificationContainerViewModel\$bounds\$2\$2")
+        check(sharedTransform.getDeclaredField("Z\$0").type == Boolean::class.javaPrimitiveType)
+        check(sharedTransform.getDeclaredField("I\$0").type == Int::class.javaPrimitiveType)
+        check(sharedTransform.getDeclaredField("L\$0").type == boundsType)
+        check(sharedTransform.getDeclaredField("this\$0").type.name ==
+            "com.android.systemui.statusbar.notification.stack.ui.viewmodel.SharedNotificationContainerViewModel")
         val calculatedTop = loader.loadClass("com.miui.systemui.notification.domain.interactor.NotificationStackingInteractor")
             .getDeclaredMethod("calculateKeyguardNotifTop", floatType, floatType, floatType)
         val installed = engine.transaction("placement.h4-anchor") {
-            after(sharedFactory.getDeclaredMethod("invoke"), "shared-publication") { chain, original ->
+            after(sharedTransform.getDeclaredMethod("invokeSuspend", Any::class.java), "shared-publication") { chain, original ->
                 val producer = requireNotNull(chain.thisObject)
-                if (sharedId.getInt(producer) == 0 && original != null) {
-                    val sharedVm = access.field(producer, "f\$0")
-                    val boundsVm = access.field(sharedVm, "notifContainerBoundsViewModel")
-                    val vm = access.lazy(access.field(boundsVm, "notifContainerViewModel"))
-                    sharedModels[vm] = WeakReference(sharedVm)
-                    report("shared-owner vm=${System.identityHashCode(vm)} model=${System.identityHashCode(sharedVm)}")
+                val sharedVm = access.field(producer, "this\$0")
+                val boundsVm = access.field(sharedVm, "notifContainerBoundsViewModel")
+                val vm = access.lazy(access.field(boundsVm, "notifContainerViewModel"))
+                val raw = access.field(producer, "L\$0")
+                val pair = if (original != null && boundsType.isInstance(original))
+                    H4AnchorPolicy.sharedPublication(access.field(producer, "Z\$0") == true,
+                        H4AnchorPolicy.Space(access.number(raw, "top"), access.number(raw, "bottom")),
+                        (access.field(producer, "I\$0") as Number).toInt(),
+                        H4AnchorPolicy.Space(access.number(original, "top"), access.number(original, "bottom"))) else null
+                if (pair == null) sharedPublications.remove(vm) else {
+                    val hostRefactor = refactor(vm)
+                    sharedPublications[vm] = SharedPublication(WeakReference(sharedVm),
+                        WeakReference(hostRefactor), WeakReference(stack(vm)), pair)
                 }
                 original
             }
@@ -142,7 +172,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
         val consumers = try { H4PositionConsumerAdapter(engine, access) { selected(it)?.owner }.install(loader) }
             catch (error: Exception) { engine.failure("h4-anchor.consumers", error); null }
             catch (error: LinkageError) { engine.failure("h4-anchor.consumers-link", error); null }
-        if (consumers == null) { installed.close(); sharedModels.clear(); return null }
+        if (consumers == null) { installed.close(); sharedPublications.clear(); return null }
         // Reuse the existing event protocol adapters, without restoring A/F/W or H3 capacity.
         fun eventOwner(refactor: Any): KeyguardPlacementOwner? = selected(vmFromRefactor(refactor), listOnly = true)?.owner
         val events = try { TopEventTargetAdapter(engine, access).install(loader, ::eventOwner) }
@@ -152,12 +182,12 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             catch (error: Exception) { engine.failure("h4-anchor.fling", error); null }
             catch (error: LinkageError) { engine.failure("h4-anchor.fling-link", error); null }
         if (events == null || flings == null) {
-            flings?.close(); events?.close(); consumers.close(); installed.close(); sharedModels.clear()
+            flings?.close(); events?.close(); consumers.close(); installed.close(); sharedPublications.clear()
             return null
         }
         report("installed consumers=paired events=true fling=true legacyAFW=false")
         return AutoCloseable {
-            try { flings.close() } finally { try { events.close() } finally { try { consumers.close() } finally { installed.close(); sharedModels.clear() } } }
+            try { flings.close() } finally { try { events.close() } finally { try { consumers.close() } finally { installed.close(); sharedPublications.clear() } } }
         }
     }
 }
