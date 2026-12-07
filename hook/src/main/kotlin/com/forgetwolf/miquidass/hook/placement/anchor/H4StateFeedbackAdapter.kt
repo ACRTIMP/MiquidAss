@@ -48,14 +48,16 @@ internal class H4StateFeedbackAdapter(
     }
 
     @Synchronized private fun report(ticket: H4StateFeedbackPolicy.Ticket, outcome: String) {
-        if (reports++ < 128) engine.log("anchor.h4 feedback token=${ticket.id} vm=${System.identityHashCode((ticket.owner as Owner).vm)} expected=${ticket.expectedFullAod} $outcome")
+        if (reports++ < 128) H4FailureIsolation.attempt {
+            engine.log("anchor.h4 feedback token=${ticket.id} vm=${System.identityHashCode((ticket.owner as Owner).vm)} expected=${ticket.expectedFullAod} $outcome")
+        }
     }
 
     /** Official screen events can precede showing=true; registration only proves owner identity. */
     fun beginScreen(vm: Any, screenOn: Boolean): H4StateFeedbackPolicy.Ticket? {
         synchronized(dispatchLock) { if (closed) return null }
         val previous = policy.current()
-        val ticket = policy.begin(owner(vm), !screenOn)
+        val ticket = policy.beginResolvingOwner(!screenOn) { owner(vm) }
         if (previous != null) report(previous, "outcome=cancel reason=newer-screen")
         report(ticket, "outcome=begin event=screen")
         return ticket

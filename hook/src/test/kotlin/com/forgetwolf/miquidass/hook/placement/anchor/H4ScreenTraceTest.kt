@@ -5,56 +5,61 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class H4ScreenTraceTest {
-    @Test fun nestedNonScreenMasksAndRestoresOuterCall() {
+    @Test fun nestedObservationFailureCannotBorrowOrFinishOuterCall() {
         val lines = mutableListOf<String>()
         val trace = H4ScreenTrace(sink = lines::add)
-        val outer = trace.enter().apply { screen = true }
-        trace.enter().apply { screen = false }
-        assertNotSame(outer, trace.current())
-        trace.finish(true)
-        assertSame(outer, trace.current())
-        trace.finish(true)
-        assertNull(trace.current())
+        val scope = H4ConsumerScope<H4ScreenTrace.Call>()
+        scope.enter()
+        val outer = trace.begin().apply { screen = true }
+        scope.observe(outer)
+        scope.enter()
+        val failed = H4FailureIsolation.attempt<H4ScreenTrace.Call> { throw LinkageError("observation init") }
+        if (failed != null) scope.observe(failed)
+        assertNull(scope.observation)
+        val inner = scope.observation
+        scope.exit()
+        trace.finish(inner, true)
+        assertTrue(lines.isEmpty())
+        assertSame(outer, scope.observation)
+        scope.exit()
+        trace.finish(outer, true)
         assertEquals(1, lines.size)
     }
 
     @Test fun callbackFailureBeforeClassificationIsStillVisible() {
         val lines = mutableListOf<String>()
         val trace = H4ScreenTrace(sink = lines::add)
-        trace.enter().apply { stage = "callback.identity"; put("enterError", "NoSuchFieldException") }
-        trace.finish(true)
+        val call = trace.begin().apply { stage = "callback.identity"; put("enterError", "NoSuchFieldException") }
+        trace.finish(call, true)
         assertTrue(lines.single().contains("NoSuchFieldException"))
         assertTrue(lines.single().contains("hostCompleted=true"))
     }
 
-    @Test fun probeFailureAndLogFailureDoNotLeakScopeOrChangeFirstReason() {
+    @Test fun probeFailureAndLogFailurePreserveDecisionStageAndFirstReason() {
         val trace = H4ScreenTrace { throw IllegalStateException("sink unavailable") }
-        val call = trace.enter().apply { screen = true; stage = "decision"; reject("showing") }
+        val call = trace.begin().apply { screen = true; stage = "decision"; reject("showing") }
         call.probe { call.stage = "probe.read"; throw NoSuchFieldException("supplemental") }
         call.reject("selection")
         assertTrue(call.line().contains("reason=showing"))
         assertTrue(call.line().contains("probeError=NoSuchFieldException"))
         assertEquals("decision", call.stage)
-        trace.finish(false)
-        assertNull(trace.current())
+        trace.finish(call, false)
     }
 
-    @Test fun boundedOutputHasOneTruncationMarkerAndDoesNotRetainFrames() {
+    @Test fun boundedOutputHasOneTruncationMarker() {
         val lines = mutableListOf<String>()
         val trace = H4ScreenTrace(2, lines::add)
-        repeat(5) { trace.enter().screen = true; trace.finish(true) }
+        repeat(5) { trace.finish(trace.begin().apply { screen = true }, true) }
         assertEquals(3, lines.size)
         assertEquals("event=truncated limit=2", lines.last())
-        assertNull(trace.current())
     }
 
     @Test fun exhaustedBudgetStopsSupplementalHostReads() {
         val trace = H4ScreenTrace(1) { }
-        trace.enter().screen = true
-        trace.finish(true)
+        trace.finish(trace.begin().apply { screen = true }, true)
         var reads = 0
-        trace.enter().apply { screen = true; probe { reads++ } }
-        trace.finish(true)
+        val call = trace.begin().apply { screen = true; probe { reads++ } }
+        trace.finish(call, true)
         assertEquals(0, reads)
     }
 }

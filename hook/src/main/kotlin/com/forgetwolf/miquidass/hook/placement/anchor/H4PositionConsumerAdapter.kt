@@ -15,9 +15,9 @@ internal class H4PositionConsumerAdapter(
     private val feedback: H4StateFeedbackAdapter,
     private val select: (Any, H4PositionPolicy.Consumer, H4ScreenTrace.Call?) -> KeyguardPlacementOwner?,
 ) {
-    private val scope = H4ConsumerScope()
+    private val scope = H4ConsumerScope<H4ScreenTrace.Call>()
     private val screenTrace = H4ScreenTrace {
-        Log.i("MiquidAssScreen", "rev=screen-fix1 pid=${android.os.Process.myPid()} tid=${android.os.Process.myTid()} $it")
+        Log.i("MiquidAssScreen", "rev=feedback-fix1 pid=${android.os.Process.myPid()} tid=${android.os.Process.myTid()} $it")
     }
     private val paddingReports = AtomicInteger()
     private var screenReports = 0
@@ -38,9 +38,28 @@ internal class H4PositionConsumerAdapter(
         fun pairWithTarget(original: Any, target: Float): Any =
             pair.newInstance(target, access.call(original, "getSecond"))
 
+        fun finishInvocation(ticket: H4StateFeedbackPolicy.Ticket?, completed: Boolean) {
+            val diagnostic = scope.observation
+            H4FailureIsolation.finish(cleanup = {
+                scope.exit()
+                diagnostic?.put("scopeCleanup", "ok")
+            }, complete = {
+                feedback.screenCompleted(ticket, completed)
+                diagnostic?.put("feedbackCompletion", if (ticket != null) "ok" else "none")
+            }, observe = {
+                diagnostic?.stage = "complete"
+                screenTrace.finish(diagnostic, completed)
+            }, failed = { phase, error ->
+                diagnostic?.put("${phase}Error", error.javaClass.simpleName)
+                if (phase == "cleanup") diagnostic?.put("scopeCleanup", "failed")
+                if (phase == "complete") diagnostic?.put("feedbackErrorStage", "complete")
+                engine.failure("h4-consumer.finish.$phase", error)
+            })
+        }
+
         fun position(vm: Any, refactor: Any, kind: H4PositionPolicy.Consumer, preserve: Boolean,
                      animationOwner: Boolean = false): H4PositionPolicy.Position? {
-            val trace = screenTrace.current()?.takeIf { it.screen == true }
+            val trace = scope.observation?.takeIf { it.screen == true }
             trace?.put("positionEntered", true)
             trace?.stage = "selection"
             val owner = select(vm, kind, trace) ?: run {
@@ -113,23 +132,25 @@ internal class H4PositionConsumerAdapter(
 
         val installed = engine.transaction("placement.h4-consumers") {
             scopedArguments(binder.getDeclaredMethod("invoke", Any::class.java), "position-callback", enter = { chain ->
-                val diagnostic = screenTrace.enter()
+                scope.enter() // First: a failed observation must not expose/pop the outer invocation.
+                val diagnostic = H4FailureIsolation.attempt(failed = { engine.failure("h4-consumer.trace-begin", it) }) {
+                    screenTrace.begin().also(scope::observe)
+                }
                 try {
-                    scope.enter() // Push before reads; an exception must also mask an outer decision.
-                    diagnostic.stage = "callback.identity"
+                    diagnostic?.stage = "callback.identity"
                     val self = requireNotNull(chain.thisObject)
                     val vm = access.field(self, "f\$0")
                     val refactor = access.field(self, "f\$1")
                     val id = classId.getInt(self)
-                    diagnostic.screen = if (id == 2) true else false
-                    diagnostic.put("classId", id)
-                    diagnostic.put("vm", System.identityHashCode(vm)); diagnostic.put("refactor", System.identityHashCode(refactor))
-                    diagnostic.stage = "callback.input"
+                    diagnostic?.screen = if (id == 2) true else false
+                    diagnostic?.put("classId", id)
+                    diagnostic?.put("vm", System.identityHashCode(vm)); diagnostic?.put("refactor", System.identityHashCode(refactor))
+                    diagnostic?.stage = "callback.input"
                     val input = requireNotNull(chain.getArg(0))
                     var fullAodScreenOn: Boolean? = null
                     val originalTarget = if (id == 0) (input as Number).toFloat()
                         else (access.call(input, "getFirst") as Number).toFloat()
-                    diagnostic.put("originalTarget", originalTarget)
+                    diagnostic?.put("originalTarget", originalTarget)
                     val kind = when (id) {
                         0, 1 -> H4PositionPolicy.Consumer.DIRECT
                         2 -> {
@@ -137,8 +158,8 @@ internal class H4PositionConsumerAdapter(
                             val aodType = (access.field(animation, "aodType") as Enum<*>).name
                             val fullAod = aodType == "FULL_AOD"
                             val screenOn = access.field(animation, "isScreenOn") == true
-                            diagnostic.put("aodType", aodType)
-                            diagnostic.put("screenOn", screenOn)
+                            diagnostic?.put("aodType", aodType)
+                            diagnostic?.put("screenOn", screenOn)
                             if (fullAod) fullAodScreenOn = screenOn
                             H4PositionPolicy.screenConsumer(
                                 fullAod, screenOn)
@@ -147,67 +168,64 @@ internal class H4PositionConsumerAdapter(
                     }
                     val decision = if (kind != null && H4PositionPolicy.validTarget(originalTarget))
                         position(vm, refactor, kind, false, animationOwner = id == 2) else null
-                    if (kind == null) diagnostic.reject("unadapted-kind")
-                    else if (!H4PositionPolicy.validTarget(originalTarget)) diagnostic.reject("invalid-target")
-                    if (decision != null) diagnostic.reject("pass")
+                    if (kind == null) diagnostic?.reject("unadapted-kind")
+                    else if (!H4PositionPolicy.validTarget(originalTarget)) diagnostic?.reject("invalid-target")
+                    if (decision != null) diagnostic?.reject("pass")
                     // Rejected selection may not have read these fields. Distinguish supplemental
                     // samples from decision inputs; failures here cannot change the host path.
-                    if (id == 2 && decision == null) diagnostic.probe {
+                    if (id == 2 && decision == null) diagnostic?.probe {
                         val stack = access.lazy(access.field(refactor, "nssl"))
                         val ambient = access.field(stack, "mAmbientState")
-                        diagnostic.put("probeOwn", (access.call(stack, "getOwnScrollY") as Number).toInt())
-                        diagnostic.put("probePadding", (access.call(stack, "getTopPadding") as Number).toInt())
-                        diagnostic.put("probeDragging", access.field(stack, "mIsBeingDragged"))
-                        diagnostic.put("probeBottomOS", access.number(ambient, "mOverScrollBottomAmount"))
-                        diagnostic.put("probeFraction", access.number(ambient, "mFractionToShade"))
-                        diagnostic.put("probeBypass", access.call(access.field(ambient, "mBypassController"), "getBypassEnabled"))
+                        diagnostic?.put("probeOwn", (access.call(stack, "getOwnScrollY") as Number).toInt())
+                        diagnostic?.put("probePadding", (access.call(stack, "getTopPadding") as Number).toInt())
+                        diagnostic?.put("probeDragging", access.field(stack, "mIsBeingDragged"))
+                        diagnostic?.put("probeBottomOS", access.number(ambient, "mOverScrollBottomAmount"))
+                        diagnostic?.put("probeFraction", access.number(ambient, "mFractionToShade"))
+                        diagnostic?.put("probeBypass", access.call(access.field(ambient, "mBypassController"), "getBypassEnabled"))
                     }
-                    diagnostic.stage = "arguments.prepare"
+                    diagnostic?.stage = "arguments.prepare"
                     val arguments = decision?.let { arrayOf<Any?>(if (id == 0) it.target else pairWithTarget(input, it.target)) }
-                    diagnostic.put("argumentsPrepared", arguments != null)
-                    // Last operation: no fallible host reads after a ticket has been created.
-                    // Track FULL_AOD even if its early geometry is not yet eligible; refresh itself
-                    // still waits for current selected geometry and never overrides scroll/phase.
-                    diagnostic.stage = "feedback.begin"
-                    val screen = fullAodScreenOn?.let { feedback.beginScreen(vm, it) }
-                    diagnostic.put("feedback", if (screen != null) "registered" else "none")
-                    diagnostic.put("ticket", screen?.id)
-                    // Commit only after feedback owner reads also succeeded. Otherwise an enter
-                    // failure could leave a paired origin active while arguments stayed native.
+                    diagnostic?.put("argumentsPrepared", arguments != null)
+                    // Register independently: a mode-refresh failure cannot discard paired geometry.
+                    diagnostic?.stage = "feedback.begin"
+                    var registrationFailed = false
+                    val screen = fullAodScreenOn?.let {
+                        H4FailureIsolation.attempt(failed = { error ->
+                            registrationFailed = true
+                            diagnostic?.put("feedbackErrorStage", "register")
+                            diagnostic?.put("feedbackError", error.javaClass.simpleName)
+                            engine.failure("h4-feedback.register", error)
+                        }) { feedback.beginScreen(vm, it) }
+                    }
+                    val registration = when {
+                        registrationFailed -> "failed"
+                        screen != null -> "registered"
+                        fullAodScreenOn != null -> "closed"
+                        else -> "not-requested"
+                    }
+                    diagnostic?.put("feedback", registration)
+                    diagnostic?.put("feedbackRegistration", registration)
+                    diagnostic?.put("ticket", screen?.id)
+                    diagnostic?.put("argumentsSubmitted", arguments != null)
+                    diagnostic?.stage = "host"
+                    // Final local commit: no host reads, feedback or logging after origin selection.
                     if (decision != null) scope.select(H4ConsumerScope.Frame(vm, refactor, decision, false))
-                    diagnostic.put("argumentsSubmitted", arguments != null)
-                    diagnostic.stage = "host"
                     ArgumentScope(arguments, screen)
                 } catch (error: Exception) {
-                    diagnostic.put("enterError", error.javaClass.simpleName)
-                    diagnostic.put("errorAt", diagnostic.stage)
-                    diagnostic.put("argumentsSubmitted", false)
+                    diagnostic?.put("enterError", error.javaClass.simpleName)
+                    diagnostic?.put("errorAt", diagnostic?.stage)
+                    diagnostic?.put("argumentsSubmitted", false)
                     throw error
                 } catch (error: LinkageError) {
-                    diagnostic.put("enterError", error.javaClass.simpleName)
-                    diagnostic.put("errorAt", diagnostic.stage)
-                    diagnostic.put("argumentsSubmitted", false)
+                    diagnostic?.put("enterError", error.javaClass.simpleName)
+                    diagnostic?.put("errorAt", diagnostic?.stage)
+                    diagnostic?.put("argumentsSubmitted", false)
                     throw error
                 }
-            }, leave = { _, screen, completed ->
-                try {
-                    scope.exit()
-                    screenTrace.current()?.stage = "feedback.complete"
-                    feedback.screenCompleted(screen, completed)
-                    screenTrace.current()?.stage = "complete"
-                } catch (error: Exception) {
-                    screenTrace.current()?.put("leaveError", error.javaClass.simpleName)
-                    throw error
-                } catch (error: LinkageError) {
-                    screenTrace.current()?.put("leaveError", error.javaClass.simpleName)
-                    throw error
-                } finally { screenTrace.finish(completed) }
-            })
+            }, leave = { _, screen, completed -> finishInvocation(screen, completed) })
 
             scopedArguments(content.getDeclaredMethod("invoke", Any::class.java), "content-callback", enter = { chain ->
-                // A synchronous content update must not overwrite its parent SCREEN trace.
-                screenTrace.enter().screen = false
-                scope.enter()
+                scope.enter() // Empty observation also masks any outer SCREEN diagnostic.
                 val self = requireNotNull(chain.thisObject)
                 val vm = access.field(self, "f\$0")
                 val refactor = access.field(self, "f\$2")
@@ -226,9 +244,7 @@ internal class H4PositionConsumerAdapter(
                 val arguments = if (decision != null && !fullAod) arrayOf<Any?>(pairWithTarget(input, decision.target)) else null
                 if (decision != null) scope.select(H4ConsumerScope.Frame(vm, refactor, decision, fullAod))
                 ArgumentScope(arguments, Unit)
-            }, leave = { _, _, completed ->
-                try { scope.exit() } finally { screenTrace.finish(completed) }
-            })
+            }, leave = { _, _, completed -> finishInvocation(null, completed) })
 
             after(vmType.getDeclaredMethod("switchStackStatus", info), "internal-content-target") { chain, original ->
                 val frame = scope.current(requireNotNull(chain.thisObject))
@@ -244,7 +260,7 @@ internal class H4PositionConsumerAdapter(
                 val vm = requireNotNull(chain.thisObject)
                 if (scope.active) {
                     val paired = scope.current(vm)?.position?.origin?.toFloat()
-                    screenTrace.current()?.takeIf { it.screen == true }?.let {
+                    scope.observation?.takeIf { it.screen == true }?.let {
                         it.put("actualOrigin", paired ?: original)
                         it.put("originSource", if (paired != null) "paired" else "host")
                     }
@@ -262,12 +278,12 @@ internal class H4PositionConsumerAdapter(
                 val index = paddingReports.incrementAndGet()
                 if (index <= 128) {
                     val stack = requireNotNull(chain.thisObject)
-                    Log.i("MiquidAssScreen", "rev=screen-fix1 event=padding phase=$phase " +
+                    Log.i("MiquidAssScreen", "rev=feedback-fix1 event=padding phase=$phase " +
                         "pid=${android.os.Process.myPid()} tid=${android.os.Process.myTid()} " +
                         "stack=${System.identityHashCode(stack)} requested=${chain.getArg(0)} " +
                         "actual=${access.call(stack, "getTopPadding")} " +
                         "own=${access.call(stack, "getOwnScrollY")}")
-                } else if (index == 129) Log.i("MiquidAssScreen", "rev=screen-fix1 event=padding-truncated limit=128")
+                } else if (index == 129) Log.i("MiquidAssScreen", "rev=feedback-fix1 event=padding-truncated limit=128")
             }
         }
         return AutoCloseable {

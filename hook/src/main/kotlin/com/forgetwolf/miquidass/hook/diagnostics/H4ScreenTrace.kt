@@ -24,17 +24,12 @@ internal class H4ScreenTrace(private val limit: Int = 256, private val sink: (St
 
     private val sequence = AtomicLong()
     private val records = AtomicInteger()
-    private val calls = ThreadLocal<MutableList<Call>>()
-    fun enter(): Call = Call(sequence.incrementAndGet(), records.get() < limit).also {
-        (calls.get() ?: mutableListOf<Call>().also(calls::set)).add(it)
-    }
-    fun current(): Call? = calls.get()?.lastOrNull()
+    // The consumer invocation owns the observation. No second stack can pop an outer call.
+    fun begin(): Call = Call(sequence.incrementAndGet(), records.get() < limit)
 
-    /** Even enter failures have a frame. A nested non-screen call cannot use its parent's trace. */
-    fun finish(completed: Boolean) {
-        val stack = calls.get() ?: return
-        val call = stack.removeAt(stack.lastIndex)
-        if (stack.isEmpty()) calls.remove()
+    /** Finish the explicit observation, never a parent's implicit thread-local frame. */
+    fun finish(call: Call?, completed: Boolean) {
+        if (call == null) return
         if (call.screen == false) return
         call.put("callback", if (call.screen == true) "screen" else "unclassified")
         call.put("hostCompleted", completed)

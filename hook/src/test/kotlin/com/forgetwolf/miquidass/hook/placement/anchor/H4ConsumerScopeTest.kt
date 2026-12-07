@@ -6,7 +6,7 @@ import org.junit.Test
 
 class H4ConsumerScopeTest {
     @Test fun anotherThreadCannotBorrowTheCurrentConsumer() {
-        val scope = H4ConsumerScope(); val vm = Any()
+        val scope = H4ConsumerScope<Unit>(); val vm = Any()
         scope.enter()
         scope.select(H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.Position(300, 300f, 0), false))
         var otherActive = true
@@ -15,7 +15,7 @@ class H4ConsumerScopeTest {
         scope.exit()
     }
     @Test fun rejectedNestedCallbackDoesNotBorrowOuterOrigin() {
-        val scope = H4ConsumerScope()
+        val scope = H4ConsumerScope<Unit>()
         val vm = Any()
         val frame = H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.Position(300, 300f, 0), false)
         scope.enter(); scope.select(frame)
@@ -31,7 +31,7 @@ class H4ConsumerScopeTest {
     }
 
     @Test fun failedArgumentConstructionCannotLeaveAnAdaptedOriginBehind() {
-        val scope = H4ConsumerScope()
+        val scope = H4ConsumerScope<Unit>()
         val vm = Any()
         var calls = 0
         ScopedInvocation.run<Unit>(enter = {
@@ -48,7 +48,7 @@ class H4ConsumerScopeTest {
     }
 
     @Test fun hostExceptionStillCleansTheScopeWithoutRetryingTheHost() {
-        val scope = H4ConsumerScope()
+        val scope = H4ConsumerScope<Unit>()
         var calls = 0
         try {
             ScopedInvocation.run(enter = { scope.enter() }, proceed = {
@@ -62,7 +62,7 @@ class H4ConsumerScopeTest {
     }
 
     @Test fun invalidInternalTargetRejectsItsOriginAsWell() {
-        val scope = H4ConsumerScope(); val vm = Any()
+        val scope = H4ConsumerScope<Unit>(); val vm = Any()
         scope.enter()
         scope.select(H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.Position(300, 300f, 0), true))
         scope.reject()

@@ -10,6 +10,15 @@ internal class H4StateFeedbackPolicy {
     @Synchronized fun begin(owner: Any, expectedFullAod: Boolean): Ticket =
         Ticket(++sequence, owner, expectedFullAod).also { pending = Pending(it, false) }
 
+    /** A newer screen supersedes the old intent even if resolving its owner fails. */
+    fun beginResolvingOwner(expectedFullAod: Boolean, resolve: () -> Any): Ticket {
+        val previous = current()
+        val owner = try { resolve() }
+            catch (error: Exception) { previous?.let(::cancel); throw error }
+            catch (error: LinkageError) { previous?.let(::cancel); throw error }
+        return begin(owner, expectedFullAod)
+    }
+
     @Synchronized fun complete(ticket: Ticket, successful: Boolean) {
         val current = pending?.takeIf { it.ticket === ticket } ?: return
         if (successful) current.completed = true else pending = null
