@@ -41,26 +41,42 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
     }
     private fun vmFromRefactor(refactor: Any): Any = vmFromStack(access.lazy(access.field(refactor, "nssl")))
     private fun mode(vm: Any) = (access.value(access.field(access.field(vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name
+    /** Shared root source. It does not authorize showing or substitute minClockBottom for K. */
+    private fun readRootSpace(vm: Any, trace: H4ScreenTrace.Call?, prefix: String): H4AnchorPolicy.Space? {
+        trace?.stage = "${prefix}selection.root"
+        val repository = access.lazy(access.field(vm, "keyguardRepository"))
+        val keyguard = access.lazy(access.field(repository, "keyguardInteractor"))
+        val bounds = access.value(access.value(access.field(keyguard, "notificationContainerBounds\$delegate")))
+        val top = access.number(bounds, "top")
+        val bottom = (access.value(access.call(repository, "getNotificationBottomOnKeyguard")) as Number).toFloat()
+        trace?.put("${prefix}K", top); trace?.put("${prefix}B", bottom)
+        return H4AnchorPolicy.space(top, bottom).also {
+            trace?.put(if (prefix == "probe") "probeSpaceValid" else "${prefix}spaceValid", it != null)
+        }
+    }
+
     private fun geometry(vm: Any, diagnose: Boolean = false, trace: H4ScreenTrace.Call? = null,
-                         recheck: Boolean = false): H4AnchorPolicy.Space? {
+                         recheck: Boolean = false,
+                         qualification: H4AnchorPolicy.Qualification = H4AnchorPolicy.Qualification.ORDINARY): H4AnchorPolicy.Space? {
         val prefix = if (recheck) "recheck." else ""
         trace?.stage = "${prefix}selection.showing"
-        val showing = access.value(access.call(vm, "isShowingKeyguardNotification"))
-        trace?.put("${prefix}showing", showing)
-        if (showing != true) {
-            trace?.reject("${prefix}showing")
-            // Supplemental observation only: never reuse these values to authorize placement.
+        trace?.put("${prefix}qualification", qualification.name)
+        if (!qualification.requiresShowing) {
+            // SCREEN owns a host-dispatched animation. Showing is observation, not permission;
+            // even a diagnostic read failure must not turn this into the ordinary gate.
             trace?.probe {
-                val repository = access.lazy(access.field(vm, "keyguardRepository"))
-                val keyguard = access.lazy(access.field(repository, "keyguardInteractor"))
-                val bounds = access.value(access.value(access.field(keyguard, "notificationContainerBounds\$delegate")))
-                val top = access.number(bounds, "top")
-                val bottom = (access.value(access.call(repository, "getNotificationBottomOnKeyguard")) as Number).toFloat()
-                trace.put("probeK", top); trace.put("probeB", bottom)
-                trace.put("probeSpaceValid", H4AnchorPolicy.space(top, bottom) != null)
+                trace.put("${prefix}showing", access.value(access.call(vm, "isShowingKeyguardNotification")))
             }
-            if (diagnose) skip("geometry-showing value=$showing")
-            return null
+        } else {
+            val showing = access.value(access.call(vm, "isShowingKeyguardNotification"))
+            trace?.put("${prefix}showing", showing)
+            if (showing != true) {
+                trace?.reject("${prefix}showing")
+                // Supplemental observation only; never authorize placement using these samples.
+                trace?.probe { readRootSpace(vm, trace, "probe") }
+                if (diagnose) skip("geometry-showing value=$showing")
+                return null
+            }
         }
         trace?.stage = "${prefix}selection.mode"
         val currentMode = mode(vm)
@@ -70,24 +86,18 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             if (diagnose) skip("geometry-mode value=$currentMode")
             return null
         }
-        trace?.stage = "${prefix}selection.root"
-        val repository = access.lazy(access.field(vm, "keyguardRepository"))
-        val keyguard = access.lazy(access.field(repository, "keyguardInteractor"))
-        val bounds = access.value(access.value(access.field(keyguard, "notificationContainerBounds\$delegate")))
-        val top = access.number(bounds, "top")
-        val bottom = (access.value(access.call(repository, "getNotificationBottomOnKeyguard")) as Number).toFloat()
-        trace?.put("${prefix}K", top); trace?.put("${prefix}B", bottom)
-        return H4AnchorPolicy.space(top, bottom).also {
-            trace?.put("${prefix}spaceValid", it != null)
+        return readRootSpace(vm, trace, prefix).also {
             if (it == null) trace?.reject("${prefix}space")
-            if (it == null && diagnose) skip("geometry-invalid-space top=$top bottom=$bottom")
+            if (it == null && diagnose) skip("geometry-invalid-space")
         }
     }
     private data class Selected(val owner: KeyguardPlacementOwner, val top: Int)
     /** Root geometry is a source, not an acknowledgement of downstream Flow publication. */
-    private fun selected(vm: Any, listOnly: Boolean = false, trace: H4ScreenTrace.Call? = null): Selected? {
+    private fun selected(vm: Any, listOnly: Boolean = false, trace: H4ScreenTrace.Call? = null,
+                         qualification: H4AnchorPolicy.Qualification = H4AnchorPolicy.Qualification.ORDINARY): Selected? {
+        check(!listOnly || qualification == H4AnchorPolicy.Qualification.ORDINARY)
         if (listOnly && (disableScroll || mode(vm) != "LIST")) return null
-        val space = geometry(vm, diagnose = true, trace = trace) ?: return null
+        val space = geometry(vm, diagnose = true, trace = trace, qualification = qualification) ?: return null
         trace?.stage = "selection.owner"
         val hostRefactor = refactor(vm)
         val view = stack(vm)
@@ -104,7 +114,8 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             ?: return skip("gesture-padding-transition") else space.top.toInt()
         val bounds = localBounds.newInstance(if (listOnly) top.toFloat() else space.top, space.bottom, false)
         val owner = KeyguardPlacementOwner(vm, hostRefactor, view, bounds, {
-            refactor(vm) === hostRefactor && stack(vm) === view && geometry(vm, trace = trace, recheck = true) == space &&
+            refactor(vm) === hostRefactor && stack(vm) === view &&
+                geometry(vm, trace = trace, recheck = true, qualification = qualification) == space &&
                 (!listOnly || (sharedPublications[vm] === publication &&
                     publication?.shared?.get() != null &&
                     (access.call(view, "getTopPadding") as Number).toInt() == top))
@@ -202,7 +213,9 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             catch (error: LinkageError) { engine.failure("h4-anchor.feedback-link", error); null }
         if (feedbackHooks == null) { installed.close(); sharedPublications.clear(); return null }
         stateFeedback = feedback
-        val consumers = try { H4PositionConsumerAdapter(engine, access, feedback) { vm, trace -> selected(vm, trace = trace)?.owner }.install(loader) }
+        val consumers = try { H4PositionConsumerAdapter(engine, access, feedback) { vm, consumer, trace ->
+            selected(vm, trace = trace, qualification = H4PositionPolicy.qualification(consumer))?.owner
+        }.install(loader) }
             catch (error: Exception) { engine.failure("h4-anchor.consumers", error); null }
             catch (error: LinkageError) { engine.failure("h4-anchor.consumers-link", error); null }
         if (consumers == null) { stateFeedback = null; feedbackHooks.close(); installed.close(); sharedPublications.clear(); return null }

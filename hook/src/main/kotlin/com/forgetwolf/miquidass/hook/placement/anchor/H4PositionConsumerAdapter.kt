@@ -6,18 +6,20 @@ import com.forgetwolf.miquidass.hook.diagnostics.H4ScreenTrace
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.engine.BaseHook.ArgumentScope
 import com.forgetwolf.miquidass.hook.placement.port.KeyguardPlacementOwner
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Keep H4 consumer bodies intact: pair the target with every origin read in that invocation. */
 internal class H4PositionConsumerAdapter(
     private val engine: BaseHook,
     private val access: HostAccess,
     private val feedback: H4StateFeedbackAdapter,
-    private val select: (Any, H4ScreenTrace.Call?) -> KeyguardPlacementOwner?,
+    private val select: (Any, H4PositionPolicy.Consumer, H4ScreenTrace.Call?) -> KeyguardPlacementOwner?,
 ) {
     private val scope = H4ConsumerScope()
     private val screenTrace = H4ScreenTrace {
-        Log.i("MiquidAssScreen", "rev=screen-diag1 pid=${android.os.Process.myPid()} tid=${android.os.Process.myTid()} $it")
+        Log.i("MiquidAssScreen", "rev=screen-fix1 pid=${android.os.Process.myPid()} tid=${android.os.Process.myTid()} $it")
     }
+    private val paddingReports = AtomicInteger()
     private var screenReports = 0
     @Synchronized private fun screenReport(message: String) {
         if (screenReports >= 32) return
@@ -41,13 +43,14 @@ internal class H4PositionConsumerAdapter(
             val trace = screenTrace.current()?.takeIf { it.screen == true }
             trace?.put("positionEntered", true)
             trace?.stage = "selection"
-            val owner = select(vm, trace) ?: run {
+            val owner = select(vm, kind, trace) ?: run {
                 trace?.reject("selection")
                 if (kind == H4PositionPolicy.Consumer.SCREEN) screenReport("outcome=host reason=selection vm=${System.identityHashCode(vm)}")
                 return null
             }
             trace?.stage = "owner.refactor-stack"
             trace?.put("stack", System.identityHashCode(owner.stack))
+            trace?.probe { trace.put("paddingBefore", (access.call(owner.stack, "getTopPadding") as Number).toInt()) }
             if (owner.refactor !== refactor || access.lazy(access.field(refactor, "nssl")) !== owner.stack) {
                 trace?.reject("owner.refactor-stack"); return null
             }
@@ -101,6 +104,7 @@ internal class H4PositionConsumerAdapter(
             if ((access.call(owner.stack, "getOwnScrollY") as Number).toInt() != own) {
                 trace?.reject("recheck.own"); return null
             }
+            trace?.probe { trace.put("paddingAfter", (access.call(owner.stack, "getTopPadding") as Number).toInt()) }
             trace?.stage = "position.report"
             owner.report("consumer=$kind outcome=paired top=$top own=$own desired=${result.desiredOwn} range=$range")
             trace?.put("preparedOrigin", result.origin); trace?.put("preparedTarget", result.target)
@@ -152,6 +156,7 @@ internal class H4PositionConsumerAdapter(
                         val stack = access.lazy(access.field(refactor, "nssl"))
                         val ambient = access.field(stack, "mAmbientState")
                         diagnostic.put("probeOwn", (access.call(stack, "getOwnScrollY") as Number).toInt())
+                        diagnostic.put("probePadding", (access.call(stack, "getTopPadding") as Number).toInt())
                         diagnostic.put("probeDragging", access.field(stack, "mIsBeingDragged"))
                         diagnostic.put("probeBottomOS", access.number(ambient, "mOverScrollBottomAmount"))
                         diagnostic.put("probeFraction", access.number(ambient, "mFractionToShade"))
@@ -246,9 +251,27 @@ internal class H4PositionConsumerAdapter(
                     paired ?: original
                 }
                 // State/prediction readers use the same root source, without a downstream publication gate.
-                else select(vm, null)?.let { access.number(it.bounds, "top") } ?: original
+                else select(vm, H4PositionPolicy.Consumer.DIRECT, null)?.let { access.number(it.bounds, "top") } ?: original
             }
         } ?: return null
-        return AutoCloseable { try { installed.close() } finally { scope.clear() } }
+        // Optional observation is independently transactional: failure cannot remove placement.
+        val paddingObserver = engine.transaction("diagnostics.h4-padding") {
+            val nssl = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
+            observe(nssl.getDeclaredMethod("updateTopPadding", Float::class.javaPrimitiveType!!,
+                Boolean::class.javaPrimitiveType!!), "publication") { chain, phase ->
+                val index = paddingReports.incrementAndGet()
+                if (index <= 128) {
+                    val stack = requireNotNull(chain.thisObject)
+                    Log.i("MiquidAssScreen", "rev=screen-fix1 event=padding phase=$phase " +
+                        "pid=${android.os.Process.myPid()} tid=${android.os.Process.myTid()} " +
+                        "stack=${System.identityHashCode(stack)} requested=${chain.getArg(0)} " +
+                        "actual=${access.call(stack, "getTopPadding")} " +
+                        "own=${access.call(stack, "getOwnScrollY")}")
+                } else if (index == 129) Log.i("MiquidAssScreen", "rev=screen-fix1 event=padding-truncated limit=128")
+            }
+        }
+        return AutoCloseable {
+            try { paddingObserver?.close() } finally { try { installed.close() } finally { scope.clear() } }
+        }
     }
 }

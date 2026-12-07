@@ -9,6 +9,10 @@ internal object H4PositionPolicy {
     fun screenConsumer(fullAod: Boolean, screenOn: Boolean): Consumer? =
         if (fullAod) Consumer.SCREEN else if (screenOn) Consumer.DIRECT else null
 
+    fun qualification(consumer: Consumer): H4AnchorPolicy.Qualification =
+        if (consumer == Consumer.SCREEN) H4AnchorPolicy.Qualification.FULL_AOD_SCREEN
+        else H4AnchorPolicy.Qualification.ORDINARY
+
     /** A screen transition owns its Folme animation; panel flinging is not a browse gesture. */
     fun blocked(consumer: Consumer, dragging: Boolean, flinging: Boolean,
                 bottomOverscroll: Boolean, shadeTransition: Boolean, bypass: Boolean): Boolean =

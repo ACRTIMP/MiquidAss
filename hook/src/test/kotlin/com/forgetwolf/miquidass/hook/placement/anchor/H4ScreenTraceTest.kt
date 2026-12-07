@@ -29,11 +29,12 @@ class H4ScreenTraceTest {
 
     @Test fun probeFailureAndLogFailureDoNotLeakScopeOrChangeFirstReason() {
         val trace = H4ScreenTrace { throw IllegalStateException("sink unavailable") }
-        val call = trace.enter().apply { screen = true; reject("showing") }
-        call.probe { throw NoSuchFieldException("supplemental") }
+        val call = trace.enter().apply { screen = true; stage = "decision"; reject("showing") }
+        call.probe { call.stage = "probe.read"; throw NoSuchFieldException("supplemental") }
         call.reject("selection")
         assertTrue(call.line().contains("reason=showing"))
         assertTrue(call.line().contains("probeError=NoSuchFieldException"))
+        assertEquals("decision", call.stage)
         trace.finish(false)
         assertNull(trace.current())
     }

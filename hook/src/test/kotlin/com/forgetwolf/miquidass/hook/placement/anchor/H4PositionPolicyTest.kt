@@ -9,6 +9,31 @@ class H4PositionPolicyTest {
     private fun screen(p: H4PositionPolicy.Position, start: Int) =
         start + ((p.origin.toFloat() - start.toFloat()) - p.target).toInt()
 
+    @Test fun onlyFullAodScreenSelectsQualificationWithoutShowingGate() {
+        for (screenOn in listOf(false, true)) {
+            val full = H4PositionPolicy.screenConsumer(true, screenOn)!!
+            assertEquals(H4AnchorPolicy.Qualification.FULL_AOD_SCREEN, H4PositionPolicy.qualification(full))
+            assertFalse(H4PositionPolicy.qualification(full).requiresShowing)
+        }
+        val normalWake = H4PositionPolicy.screenConsumer(false, true)!!
+        assertEquals(H4AnchorPolicy.Qualification.ORDINARY, H4PositionPolicy.qualification(normalWake))
+        assertTrue(H4PositionPolicy.qualification(normalWake).requiresShowing)
+        assertNull(H4PositionPolicy.screenConsumer(false, false))
+        assertTrue(H4PositionPolicy.qualification(H4PositionPolicy.Consumer.CONTENT).requiresShowing)
+        assertTrue(H4PositionPolicy.qualification(H4PositionPolicy.Consumer.DIRECT).requiresShowing)
+    }
+
+    @Test fun earlyScreenStillNeedsValidRootSpaceAndRespectsBusyChecks() {
+        val root = H4AnchorPolicy.space(413f, 1010f)!!
+        val p = H4PositionPolicy.decide(H4PositionPolicy.Consumer.SCREEN, root.top.toInt(), 87, 0, false, false)!!
+        assertEquals(413, p.origin)
+        assertEquals(413f, p.target, 0f)
+        assertEquals(0, screen(p, 87))
+        assertNull(H4AnchorPolicy.space(Float.NaN, 1010f))
+        assertNull(H4AnchorPolicy.space(413f, 413f))
+        assertNull(H4PositionPolicy.decide(H4PositionPolicy.Consumer.SCREEN, root.top.toInt(), 87, 0, false, true))
+    }
+
     @Test fun screenOffWithoutRawOwnSubmissionDoesNotBorrowTheDirectProtocol() {
         assertNull(H4PositionPolicy.screenConsumer(fullAod = false, screenOn = false))
         assertEquals(H4PositionPolicy.Consumer.DIRECT, H4PositionPolicy.screenConsumer(false, true))

@@ -2,6 +2,8 @@ package com.forgetwolf.miquidass.hook.placement.anchor
 
 /** Geometry selection and event intent only. Capacity, padding and range math stays in H4. */
 internal object H4AnchorPolicy {
+    /** FULL_AOD screen dispatch can precede the ordinary showing Flow publication. */
+    enum class Qualification(val requiresShowing: Boolean) { ORDINARY(true), FULL_AOD_SCREEN(false) }
     data class Space(val top: Float, val bottom: Float)
     /** One completed host Shared transform, not independently sampled Flow values. */
     data class SharedPublication(val source: Space, val local: Space, val margin: Int)

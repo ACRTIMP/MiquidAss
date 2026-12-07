@@ -14,9 +14,11 @@ internal class H4ScreenTrace(private val limit: Int = 256, private val sink: (St
         fun line(): String = "call=$id stage=$stage " + fields.entries.joinToString(" ") { "${it.key}=${it.value}" }
         fun probe(block: () -> Unit) {
             if (!capture) return
+            val decisionStage = stage
             try { block() }
             catch (error: Exception) { put("probeError", error.javaClass.simpleName) }
             catch (error: LinkageError) { put("probeError", error.javaClass.simpleName) }
+            finally { stage = decisionStage }
         }
     }
 
