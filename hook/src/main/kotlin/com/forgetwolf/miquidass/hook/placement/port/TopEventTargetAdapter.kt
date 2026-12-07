@@ -3,9 +3,14 @@ package com.forgetwolf.miquidass.hook.placement.port
 import android.view.View
 import com.forgetwolf.miquidass.hook.compat.HostAccess
 import com.forgetwolf.miquidass.hook.engine.BaseHook
+import com.forgetwolf.miquidass.hook.engine.BaseHook.ArgumentScope
 
 /** H4 callback boundary. The context exists only during its synchronous invoke body. */
-internal class TopEventTargetAdapter(private val engine: BaseHook, private val access: HostAccess) {
+internal class TopEventTargetAdapter(
+    private val engine: BaseHook,
+    private val access: HostAccess,
+    private val afterApplied: (KeyguardPlacementOwner, TopEventTargetPolicy.Event) -> Unit = { _, _ -> },
+) {
     private val scope = KeyguardPlacementScope(access)
     private data class Frame(val refactor: Any?, val event: TopEventTargetPolicy.Event?, var consumed: Boolean = false)
     private val frames = ThreadLocal.withInitial { mutableListOf<Frame>() }
@@ -41,16 +46,24 @@ internal class TopEventTargetAdapter(private val engine: BaseHook, private val a
                 if (contexts.isEmpty()) frames.remove()
             }
         }
-        arguments(update, "current-target") { chain ->
+        scopedArguments(update, "current-target", enter = { chain ->
             val context = frames.get()?.lastOrNull()
-            if (context == null || context.consumed || context.refactor !== chain.thisObject || context.event == null) null
+            var applied: Pair<KeyguardPlacementOwner, TopEventTargetPolicy.Event>? = null
+            val arguments = if (context == null || context.consumed || context.refactor !== chain.thisObject || context.event == null) null
             else {
-                // A callback is permitted exactly one direct target consumption, even on skip.
                 context.consumed = true
                 val current = owner(requireNotNull(chain.thisObject))
-                if (current == null) null else adapt(current, context.event, chain.getArg(0) as Float)
+                if (current == null) null else adapt(current, context.event, chain.getArg(0) as Float)?.also {
+                    applied = current to context.event
+                }
             }
-        }
+            ArgumentScope(arguments, applied)
+        }, leave = { _, applied, completed ->
+            // Host update/animation and its feedback must finish before requesting a state refresh.
+            if (completed && applied != null && applied.first.stillSelected())
+                afterApplied(applied.first, applied.second)
+        })
+
     }?.let { installed -> AutoCloseable { installed.close(); frames.remove() } }
 
     private fun adapt(current: KeyguardPlacementOwner, event: TopEventTargetPolicy.Event, original: Float): Array<Any?>? {

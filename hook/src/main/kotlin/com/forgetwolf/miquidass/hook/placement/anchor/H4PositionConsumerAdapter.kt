@@ -9,6 +9,7 @@ import com.forgetwolf.miquidass.hook.placement.port.KeyguardPlacementOwner
 internal class H4PositionConsumerAdapter(
     private val engine: BaseHook,
     private val access: HostAccess,
+    private val feedback: H4StateFeedbackAdapter,
     private val select: (Any) -> KeyguardPlacementOwner?,
 ) {
     private val scope = H4ConsumerScope()
@@ -78,25 +79,36 @@ internal class H4PositionConsumerAdapter(
                 val refactor = access.field(self, "f\$1")
                 val id = classId.getInt(self)
                 val input = requireNotNull(chain.getArg(0))
+                var fullAodScreenOn: Boolean? = null
                 val originalTarget = if (id == 0) (input as Number).toFloat()
                     else (access.call(input, "getFirst") as Number).toFloat()
                 val kind = when (id) {
                     0, 1 -> H4PositionPolicy.Consumer.DIRECT
                     2 -> {
                         val animation = access.call(input, "getSecond")
+                        val fullAod = (access.field(animation, "aodType") as Enum<*>).name == "FULL_AOD"
+                        val screenOn = access.field(animation, "isScreenOn") == true
+                        if (fullAod) fullAodScreenOn = screenOn
                         H4PositionPolicy.screenConsumer(
-                            (access.field(animation, "aodType") as Enum<*>).name == "FULL_AOD",
-                            access.field(animation, "isScreenOn") == true)
+                            fullAod, screenOn)
                     }
                     else -> null
                 }
                 val decision = if (kind != null && H4PositionPolicy.validTarget(originalTarget))
                     position(vm, refactor, kind, false, animationOwner = id == 2) else null
                 val arguments = decision?.let { arrayOf<Any?>(if (id == 0) it.target else pairWithTarget(input, it.target)) }
-                // Commit the scope only after all argument construction succeeds.
+                // Last operation: no fallible host reads after a ticket has been created.
+                // Track FULL_AOD even if its early geometry is not yet eligible; refresh itself
+                // still waits for current selected geometry and never overrides scroll/phase.
+                val screen = fullAodScreenOn?.let { feedback.beginScreen(vm, it) }
+                // Commit only after feedback owner reads also succeeded. Otherwise an enter
+                // failure could leave a paired origin active while arguments stayed native.
                 if (decision != null) scope.select(H4ConsumerScope.Frame(vm, refactor, decision, false))
-                ArgumentScope(arguments, Unit)
-            }, leave = { _, _, _ -> scope.exit() })
+                ArgumentScope(arguments, screen)
+            }, leave = { _, screen, completed ->
+                scope.exit()
+                feedback.screenCompleted(screen, completed)
+            })
 
             scopedArguments(content.getDeclaredMethod("invoke", Any::class.java), "content-callback", enter = { chain ->
                 scope.enter()

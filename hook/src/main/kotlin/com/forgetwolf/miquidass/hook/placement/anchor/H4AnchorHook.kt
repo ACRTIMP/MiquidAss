@@ -14,6 +14,7 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 /** H4 algorithms with top-down space inputs. No H3 capacity, A gate or F/W return replacement. */
 internal class H4AnchorHook(private val engine: BaseHook, private val disableScroll: Boolean) {
     private val access = HostAccess()
+    private var stateFeedback: H4StateFeedbackAdapter? = null
     private var reports = 0
     private data class SharedPublication(
         val shared: WeakReference<Any>, val refactor: WeakReference<Any>, val stack: WeakReference<Any>,
@@ -133,6 +134,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                     sharedPublications[vm] = SharedPublication(WeakReference(sharedVm),
                         WeakReference(hostRefactor), WeakReference(stack(vm)), pair)
                 }
+                stateFeedback?.inputsPublished(vm)
                 original
             }
             // Use the existing host combine/stateIn and its captured inputs. Do not publish a second Flow.
@@ -144,6 +146,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                 val space = if (mode(vm) in setOf("LIST", "STACK", "NUMBER"))
                     H4AnchorPolicy.producerSpace(access.field(producer, "Z\$0") == true,
                         access.number(placeholder, "top"), (access.field(producer, "I\$0") as Number).toFloat()) else null
+                stateFeedback?.inputsPublished(vm)
                 if (space == null || original == null) original else
                     constructBounds.newInstance(space.top, space.bottom, access.field(original, "isAnimated"))
             }
@@ -169,25 +172,36 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             }
             report("geometry-installed source=host-bounds-producer publicationGate=false capacity=H4 compact=H4 content=H4 stacking=H4 range=H4 padding=H4 capacitySpace=H4 modes=LIST,STACK,NUMBER legacyAFW=false")
         } ?: return null
-        val consumers = try { H4PositionConsumerAdapter(engine, access) { selected(it)?.owner }.install(loader) }
+        val feedback = H4StateFeedbackAdapter(engine, access) { selected(it)?.owner }
+        val feedbackHooks = try { feedback.install(loader) }
+            catch (error: Exception) { engine.failure("h4-anchor.feedback", error); null }
+            catch (error: LinkageError) { engine.failure("h4-anchor.feedback-link", error); null }
+        if (feedbackHooks == null) { installed.close(); sharedPublications.clear(); return null }
+        stateFeedback = feedback
+        val consumers = try { H4PositionConsumerAdapter(engine, access, feedback) { selected(it)?.owner }.install(loader) }
             catch (error: Exception) { engine.failure("h4-anchor.consumers", error); null }
             catch (error: LinkageError) { engine.failure("h4-anchor.consumers-link", error); null }
-        if (consumers == null) { installed.close(); sharedPublications.clear(); return null }
+        if (consumers == null) { stateFeedback = null; feedbackHooks.close(); installed.close(); sharedPublications.clear(); return null }
         // Reuse the existing event protocol adapters, without restoring A/F/W or H3 capacity.
         fun eventOwner(refactor: Any): KeyguardPlacementOwner? = selected(vmFromRefactor(refactor), listOnly = true)?.owner
-        val events = try { TopEventTargetAdapter(engine, access).install(loader, ::eventOwner) }
+        val events = try { TopEventTargetAdapter(engine, access) { owner, event ->
+            if (event == com.forgetwolf.miquidass.hook.placement.port.TopEventTargetPolicy.Event.CLICK_SHOW_LIST)
+                feedback.clickCompleted(owner.vm)
+        }.install(loader, ::eventOwner) }
             catch (error: Exception) { engine.failure("h4-anchor.events", error); null }
             catch (error: LinkageError) { engine.failure("h4-anchor.events-link", error); null }
         val flings = try { FlingTargetAdapter(engine, access).install(loader, ::eventOwner) }
             catch (error: Exception) { engine.failure("h4-anchor.fling", error); null }
             catch (error: LinkageError) { engine.failure("h4-anchor.fling-link", error); null }
         if (events == null || flings == null) {
-            flings?.close(); events?.close(); consumers.close(); installed.close(); sharedPublications.clear()
+            stateFeedback = null
+            flings?.close(); events?.close(); consumers.close(); feedbackHooks.close(); installed.close(); sharedPublications.clear()
             return null
         }
         report("installed consumers=paired events=true fling=true legacyAFW=false")
         return AutoCloseable {
-            try { flings.close() } finally { try { events.close() } finally { try { consumers.close() } finally { installed.close(); sharedPublications.clear() } } }
+            stateFeedback = null
+            try { flings.close() } finally { try { events.close() } finally { try { consumers.close() } finally { try { feedbackHooks.close() } finally { installed.close(); sharedPublications.clear() } } } }
         }
     }
 }
