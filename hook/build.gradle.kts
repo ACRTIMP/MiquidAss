@@ -4,6 +4,11 @@ val p0Stage = providers.gradleProperty("p0Stage").orElse("0").get().toInt().also
 }
 val p0Trace = providers.gradleProperty("p0Trace").orElse("false").get().toBooleanStrict()
 require(!p0Trace || p0Stage == 3) { "p0Trace requires p0Stage=3" }
+val hookAuditProfile = providers.gradleProperty("hookAuditProfile").orElse("NORMAL").get().also {
+    require(it in setOf("NORMAL", "ENTRY_ONLY", "DIAGNOSTICS_ONLY", "PLACEMENT_ONLY", "PLACEMENT_DIAGNOSTICS")) {
+        "Unknown hookAuditProfile: $it"
+    }
+}
 android {
     namespace = "com.forgetwolf.miquidass.hook"
     compileSdk = 37
@@ -12,6 +17,7 @@ android {
     defaultConfig {
         buildConfigField("int", "P0_STAGE", p0Stage.toString())
         buildConfigField("boolean", "P0_TRACE", p0Trace.toString())
+        buildConfigField("String", "HOOK_AUDIT_PROFILE", "\"$hookAuditProfile\"")
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }

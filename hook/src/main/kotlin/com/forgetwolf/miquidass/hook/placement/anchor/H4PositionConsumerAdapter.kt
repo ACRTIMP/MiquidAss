@@ -13,6 +13,7 @@ internal class H4PositionConsumerAdapter(
     private val engine: BaseHook,
     private val access: HostAccess,
     private val feedback: H4StateFeedbackAdapter,
+    private val diagnosticsEnabled: Boolean = true,
     private val select: (Any, H4PositionPolicy.Consumer, H4ScreenTrace.Call?) -> KeyguardPlacementOwner?,
 ) {
     private val scope = H4ConsumerScope<H4ScreenTrace.Call>()
@@ -22,6 +23,7 @@ internal class H4PositionConsumerAdapter(
     private val paddingReports = AtomicInteger()
     private var screenReports = 0
     @Synchronized private fun screenReport(message: String) {
+        if (!diagnosticsEnabled) return
         if (screenReports >= 32) return
         screenReports++
         engine.log("anchor.h4 screen $message")
@@ -134,7 +136,7 @@ internal class H4PositionConsumerAdapter(
             scopedArguments(binder.getDeclaredMethod("invoke", Any::class.java), "position-callback", enter = { chain ->
                 scope.enter() // First: a failed observation must not expose/pop the outer invocation.
                 val diagnostic = H4FailureIsolation.attempt(failed = { engine.failure("h4-consumer.trace-begin", it) }) {
-                    screenTrace.begin().also(scope::observe)
+                    if (diagnosticsEnabled) screenTrace.begin().also(scope::observe) else null
                 }
                 try {
                     diagnostic?.stage = "callback.identity"
@@ -271,7 +273,7 @@ internal class H4PositionConsumerAdapter(
             }
         } ?: return null
         // Optional observation is independently transactional: failure cannot remove placement.
-        val paddingObserver = engine.transaction("diagnostics.h4-padding") {
+        val paddingObserver = if (!diagnosticsEnabled) null else engine.transaction("diagnostics.h4-padding") {
             val nssl = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
             observe(nssl.getDeclaredMethod("updateTopPadding", Float::class.javaPrimitiveType!!,
                 Boolean::class.javaPrimitiveType!!), "publication") { chain, phase ->

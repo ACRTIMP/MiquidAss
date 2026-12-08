@@ -42,10 +42,14 @@ class ModuleEntry : XposedModule() {
         if (initialized || !param.isFirstPackage || param.packageName != "com.android.systemui") return
         initialized = true
         val engine = BaseHook(this)
+        val audit = HookAuditProfile.parse(BuildConfig.HOOK_AUDIT_PROFILE)
+        android.util.Log.i("MiquidAssDiag", "hookAuditProfile=$audit")
+        // No preferences, host lookup or hooks in the module-loading control.
+        if (audit == HookAuditProfile.ENTRY_ONLY) return
         android.util.Log.i("MiquidAssDiag", "alpha16 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
         try {
             // Install before placement/configuration can resolve host dependencies during startup.
-            if (Build.VERSION.SDK_INT == 37) {
+            if (audit.diagnostics && Build.VERSION.SDK_INT == 37) {
                 try { wallpaperStartupDiag = WallpaperStartupDiag(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("wallpaper-startup.initialize", error) }
                 catch (error: LinkageError) { engine.failure("wallpaper-startup.link", error) }
@@ -63,10 +67,12 @@ class ModuleEntry : XposedModule() {
             android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
             engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; legacyStageIgnored=true; placementRoute=H4_ANCHOR")
-            if (snapshot.topDown && Build.VERSION.SDK_INT == 37) {
+            if (audit.placement && snapshot.topDown && Build.VERSION.SDK_INT == 37) {
                 // 2026-12-05: H4 capacity/compact/content/stacking + top anchor inputs.
                 // Old H3 capacity and P0 A/F/W are retained below, but cannot run together.
-                try { installed = H4AnchorHook(engine, snapshot.disableKeyguardScroll).install(param.classLoader) }
+                val effectiveDisableScroll = audit.otherFeatures && snapshot.disableKeyguardScroll
+                engine.log("hookAuditProfile=$audit effectiveDisableScroll=$effectiveDisableScroll")
+                try { installed = H4AnchorHook(engine, effectiveDisableScroll, audit.diagnostics).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("h4-anchor.initialize", error) }
                 catch (error: LinkageError) { engine.failure("h4-anchor.link", error) }
                 engine.log("placementRoute=H4_ANCHOR installed=${installed != null} legacyAFWInstalled=false")
@@ -104,6 +110,11 @@ class ModuleEntry : XposedModule() {
                 //     catch (error: LinkageError) { engine.failure("expand.link", error) }
                 // }
                 engine.log("expand stage=3 paused=1 installed=${expandVisibility != null}; native-keyguard-has-no-expand-scroll")
+            } else if (audit.placement && snapshot.topDown) {
+                engine.log("placement: unsupported SDK; preserving system behavior")
+            }
+            if (audit.diagnostics && snapshot.topDown && Build.VERSION.SDK_INT == 37) {
+                // Also install in diagnostics-only builds, without secretly enabling placement.
                 // Separate transaction: optional observation cannot roll back placement hooks.
                 android.util.Log.i("MiquidAssDiag", "alpha16 placementInstalled=${installed != null}; starting diagnostic installation")
                 try { diagnostics = ClockStateDiagnostics(engine).install(param.classLoader, installed != null) }
@@ -119,16 +130,14 @@ class ModuleEntry : XposedModule() {
                 try { geometryDiagnostics = GeometryTraceDiagnostics(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("geometry-diagnostics.initialize", error) }
                 catch (error: LinkageError) { engine.failure("geometry-diagnostics.link", error) }
-            } else if (snapshot.topDown) {
-                engine.log("placement: unsupported SDK; preserving system behavior")
             }
-            if (Build.VERSION.SDK_INT == 37) {
+            if (audit.otherFeatures && Build.VERSION.SDK_INT == 37) {
                 try { wallpaperFix = WallpaperTargetFix(engine, snapshot.wallpaperFix).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("wallpaper-fix.initialize", error) }
                 catch (error: LinkageError) { engine.failure("wallpaper-fix.link", error) }
 
             }
-            if (snapshot.disableKeyguardScroll && Build.VERSION.SDK_INT == 37) {
+            if (audit.otherFeatures && snapshot.disableKeyguardScroll && Build.VERSION.SDK_INT == 37) {
                 try {
                     disableScroll = KeyguardScrollHook(engine).install(param.classLoader)
                     android.util.Log.i("MiquidAssDiag", "alpha16 keyguardScrollInstalled=${disableScroll != null}")
@@ -136,7 +145,7 @@ class ModuleEntry : XposedModule() {
                 catch (error: Exception) { engine.failure("keyguard-scroll.initialize", error) }
                 catch (error: LinkageError) { engine.failure("keyguard-scroll.link", error) }
             }
-            if (snapshot.legacyNative && Build.VERSION.SDK_INT == 37) {
+            if (audit.otherFeatures && snapshot.legacyNative && Build.VERSION.SDK_INT == 37) {
                 try {
                     nativeCards = Hyper3NativeCardHook(engine).install(param.classLoader)
                     android.util.Log.i("MiquidAssDiag", "alpha16 nativeCardsInstalled=${nativeCards != null}")
@@ -145,10 +154,10 @@ class ModuleEntry : XposedModule() {
                 } catch (error: LinkageError) {
                     engine.failure("native-cards.link", error)
                 }
-            } else if (snapshot.legacyNative) {
+            } else if (audit.otherFeatures && snapshot.legacyNative) {
                 engine.log("native cards: unsupported SDK; preserving system behavior")
             }
-            if (Build.VERSION.SDK_INT == 37) {
+            if (audit.diagnostics && Build.VERSION.SDK_INT == 37) {
                 // Identity-only probe: package/key/channel/group summary, wrapper and chevron class.
                 try { notificationTemplates = NotificationTemplateDiag(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("template-diagnostics.initialize", error) }

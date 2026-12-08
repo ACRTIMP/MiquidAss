@@ -22,6 +22,11 @@ class WallpaperDiag(private val engine: BaseHook) {
     private val sequence = AtomicLong()
     private val runnable = ThreadLocal<String>()
 
+    // Bound sampling work, not just Log output. Arguments to log() are otherwise eager.
+    private inline fun sample(block: () -> Unit) {
+        if (records.get() <= 2400) block()
+    }
+
     private fun id(owner: Any?): String = if (owner == null) "null" else
         "${owner.javaClass.simpleName}@${System.identityHashCode(owner)}"
 
@@ -93,38 +98,51 @@ class WallpaperDiag(private val engine: BaseHook) {
 
         val installed = engine.transaction("diagnostics.wallpaper") {
             observe(setShowing, "setShowing") { chain, phase ->
-                log("setShowing.$phase showing=${chain.getArg(0)} force=${chain.getArg(1)} " +
-                    "reason=${chain.getArg(2)} ${state(chain.thisObject)} t=${SystemClock.elapsedRealtime()}")
+                sample {
+                    log("setShowing.$phase showing=${chain.getArg(0)} force=${chain.getArg(1)} " +
+                        "reason=${chain.getArg(2)} ${state(chain.thisObject)} t=${SystemClock.elapsedRealtime()}")
+                }
             }
             observe(run, "updateActivity") { chain, phase ->
-                val self = chain.thisObject
-                if (phase == "before") runnable.set(id(self))
-                val injector = field(self, "this\$0")
-                log("updateActivity.$phase showing=${field(self, "\$showing")} aod=${field(self, "\$aodShowing")} " +
-                    "reason=${field(self, "\$reason")} mKeyguardShowing=${field(injector, "mKeyguardShowing")} " +
-                    "owner=${id(injector)} ${state(field(injector, "keyguardViewMediator"))}")
-                if (phase != "before") runnable.remove()
+                try {
+                    sample {
+                        val self = chain.thisObject
+                        if (phase == "before") runnable.set(id(self))
+                        val injector = field(self, "this\$0")
+                        log("updateActivity.$phase showing=${field(self, "\$showing")} aod=${field(self, "\$aodShowing")} " +
+                            "reason=${field(self, "\$reason")} mKeyguardShowing=${field(injector, "mKeyguardShowing")} " +
+                            "owner=${id(injector)} ${state(field(injector, "keyguardViewMediator"))}")
+                    }
+                } finally {
+                    if (phase != "before") runnable.remove()
+                }
             }
             after(needDelay, "needDelay") { _, result ->
-                log("needDelay.result=$result")
+                sample { log("needDelay.result=$result") }
                 result
             }
             observe(setTarget, "setWallpaperAsTarget") { chain, phase ->
-                val owner = chain.thisObject
-                val flag = try {
-                    owner!!.javaClass.getDeclaredField("mIsWallpaperastarget").apply { isAccessible = true }.get(null)
-                } catch (_: Exception) { "unavailable" }
-                log("setWallpaperAsTarget.$phase arg=${chain.getArg(0)} owner=${id(owner)} " +
-                    "cachedTarget=$flag wmPresent=${field(owner, "mWindowManager") != null} " +
-                    "methodPresent=${field(owner, "mDeclaredMethod") != null}")
-                if (phase == "before") log("setWallpaperAsTarget.stack=${stack()}")
+                sample {
+                    val owner = chain.thisObject
+                    val flag = try {
+                        owner!!.javaClass.getDeclaredField("mIsWallpaperastarget").apply { isAccessible = true }.get(null)
+                    } catch (_: Exception) { "unavailable" }
+                    log("setWallpaperAsTarget.$phase arg=${chain.getArg(0)} owner=${id(owner)} " +
+                        "cachedTarget=$flag wmPresent=${field(owner, "mWindowManager") != null} " +
+                        "methodPresent=${field(owner, "mDeclaredMethod") != null}")
+                    if (phase == "before") log("setWallpaperAsTarget.stack=${stack()}")
+                }
             }
             observe(doKeyguard, "doKeyguard") { chain, phase ->
-                log("doKeyguard.$phase bundlePresent=${chain.getArg(0) != null} z=${chain.getArg(1)} ${state(chain.thisObject)}")
+                sample {
+                    log("doKeyguard.$phase bundlePresent=${chain.getArg(0) != null} z=${chain.getArg(1)} ${state(chain.thisObject)}")
+                }
             }
             observe(handleHide, "handleHide") { chain, phase ->
-                log("handleHide.$phase ${state(chain.thisObject)} t=${SystemClock.elapsedRealtime()}")
-                if (phase == "before") log("handleHide.stack=${stack()}")
+                sample {
+                    log("handleHide.$phase ${state(chain.thisObject)} t=${SystemClock.elapsedRealtime()}")
+                    if (phase == "before") log("handleHide.stack=${stack()}")
+                }
             }
         }
         log("install.core result=${installed != null} hooks=setShowing,updateActivity,needDelay,setTarget,doKeyguard,handleHide")
@@ -135,7 +153,7 @@ class WallpaperDiag(private val engine: BaseHook) {
                 val target = method(loader, className, name, *params)
                 val handle = engine.transaction("diagnostics.wallpaper.$name") {
                     after(target, name) { chain, result ->
-                        log("condition.$name owner=${id(chain.thisObject)} result=$result")
+                        sample { log("condition.$name owner=${id(chain.thisObject)} result=$result") }
                         result
                     }
                 }

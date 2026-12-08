@@ -1,0 +1,46 @@
+name: Audit startup hook groups
+on:
+  # The audit workflow need not exist on main: its own explicit change triggers this run.
+  push:
+    branches: [rebuild-tst]
+    paths: ['.github/workflows/hook-cause-audit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [ENTRY_ONLY, DIAGNOSTICS_ONLY, PLACEMENT_ONLY, PLACEMENT_DIAGNOSTICS]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            25
+      - name: Install compile SDK
+        run: |
+          test -n "$ANDROID_HOME"
+          test -n "$JAVA_HOME_21_X64"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build isolated group
+        env:
+          HOOK_AUDIT_PROFILE: ${{ matrix.profile }}
+        run: |
+          python3 tools/check_architecture.py
+          bash ./gradlew -PhookAuditProfile="$HOOK_AUDIT_PROFILE" -Pp0Trace=false :hook:testDebugUnitTest :app:assembleDebug --stacktrace
+          python3 tools/check_apk.py app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "MiquidAss-$HOOK_AUDIT_PROFILE.apk"
+      - name: Upload isolated APK directly
+        uses: actions/upload-artifact@v7
+        with:
+          path: MiquidAss-${{ matrix.profile }}.apk
+          archive: false
+          if-no-files-found: error

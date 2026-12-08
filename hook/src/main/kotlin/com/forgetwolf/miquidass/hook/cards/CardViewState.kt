@@ -17,15 +17,18 @@ import java.util.WeakHashMap
 
 /** Per-view original values only: values do not retain their weak-map key or parent. */
 internal class CardViewState(private val access: HostAccess) {
-    private data class Saved(val params: ViewGroup.LayoutParams?, val minWidth: Int, val minHeight: Int,
-        val padding: IntArray, var background: Drawable? = null, var image: Drawable? = null, var visibility: Int = 0,
-        var backgroundChanged: Boolean = false, var imageChanged: Boolean = false, var visibilityChanged: Boolean = false,
-        var filter: ColorFilter? = null, var filterChanged: Boolean = false,
-        var colors: ColorStateList? = null, var colorsChanged: Boolean = false,
-        var appliedBackground: Drawable? = null, var appliedImage: Drawable? = null,
-        var appliedImageResource: Int? = null, var imageConfiguration: Configuration? = null,
-        val fields: MutableMap<String, Any?> = mutableMapOf())
-    private val saved = WeakHashMap<View, Saved>()
+    private val saved = WeakHashMap<View, MutableMap<String, CardProperty<Any?>>>()
+    private data class ImageResource(val id: Int, val drawable: Drawable?, val config: Configuration)
+    private val imageResources = WeakHashMap<ImageView, ImageResource>()
+
+    private fun record(view: View, name: String, before: Any?, after: Any?,
+                       equal: (Any?, Any?) -> Boolean = { a, b -> a == b }) {
+        if (equal(before, after)) return
+        val values = saved.getOrPut(view) { mutableMapOf() }
+        val property = values[name]
+        if (property == null) values[name] = CardProperty(before, after, equal)
+        else property.applied(before, after)
+    }
 
     private fun copy(lp: ViewGroup.LayoutParams?): ViewGroup.LayoutParams? = when (lp) {
         null -> null
@@ -35,17 +38,23 @@ internal class CardViewState(private val access: HostAccess) {
         is ViewGroup.MarginLayoutParams -> ViewGroup.MarginLayoutParams(lp)
         else -> ViewGroup.LayoutParams(lp)
     }
-    private fun remember(view: View): Saved = saved.getOrPut(view) {
-        Saved(copy(view.layoutParams), view.minimumWidth, view.minimumHeight,
-            intArrayOf(view.paddingStart, view.paddingTop, view.paddingEnd, view.paddingBottom))
+    fun edit(view: View, block: (View) -> Unit) {
+        val before = intArrayOf(view.minimumWidth, view.minimumHeight, view.paddingStart,
+            view.paddingTop, view.paddingEnd, view.paddingBottom)
+        block(view)
+        val after = intArrayOf(view.minimumWidth, view.minimumHeight, view.paddingStart,
+            view.paddingTop, view.paddingEnd, view.paddingBottom)
+        before.indices.forEach { record(view, "edit$it", before[it], after[it]) }
     }
-    fun edit(view: View, block: (View) -> Unit) { remember(view); block(view) }
     fun params(view: View, block: (ViewGroup.LayoutParams) -> Unit) {
-        val params = copy(view.layoutParams) ?: return
-        block(params)
-        if (sameParams(view.layoutParams, params)) return
-        remember(view)
-        view.layoutParams = params
+        val before = copy(view.layoutParams) ?: return
+        val after = copy(before) ?: return
+        block(after)
+        if (sameParams(before, after)) return
+        record(view, "params", before, copy(after)) { a, b ->
+            a is ViewGroup.LayoutParams && b is ViewGroup.LayoutParams && sameParams(a, b)
+        }
+        view.layoutParams = after
     }
     private fun sameParams(a: ViewGroup.LayoutParams?, b: ViewGroup.LayoutParams): Boolean {
         if (a == null || a.javaClass != b.javaClass || a.width != b.width || a.height != b.height) return false
@@ -60,70 +69,102 @@ internal class CardViewState(private val access: HostAccess) {
         }
     }
     fun field(view: View, name: String, value: Any?) {
-        val state = remember(view)
-        if (!state.fields.containsKey(name)) {
-            val old = access.nullableField(view, name)
-            state.fields[name] = if (old is Rect) Rect(old) else old
-        }
+        val before = access.nullableField(view, name).let { if (it is Rect) Rect(it) else it }
+        record(view, "field:$name", before, if (value is Rect) Rect(value) else value)
         access.setField(view, name, value)
     }
     fun background(view: View, drawable: Drawable?) {
-        if (view.background === drawable) return
-        val old = remember(view)
-        if (!old.backgroundChanged) { old.background = view.background; old.backgroundChanged = true }
+        record(view, "background", view.background, drawable) { a, b -> a === b }
         view.background = drawable
-        old.appliedBackground = drawable
     }
-    fun ownsBackground(view: View): Boolean = saved[view]?.let {
-        it.backgroundChanged && it.appliedBackground === view.background
-    } == true
+    fun ownsBackground(view: View): Boolean = saved[view]?.get("background")?.owns(view.background) == true
     fun image(view: ImageView, drawable: Drawable?) {
-        val old = remember(view)
-        if (!old.imageChanged) { old.image = view.drawable; old.imageChanged = true }
+        imageResources.remove(view)
+        record(view, "image", view.drawable, drawable) { a, b -> a === b }
         view.setImageDrawable(drawable)
-        old.appliedImage = drawable
     }
     fun imageResource(view: ImageView, resourceId: Int) {
-        val old = saved[view]
-        if (old?.appliedImageResource == resourceId && old.appliedImage === view.drawable &&
-            old.imageConfiguration == view.resources.configuration) return
+        val old = imageResources[view]
+        if (old?.id == resourceId && old.drawable === view.drawable && old.config == view.resources.configuration) return
         image(view, view.context.getDrawable(resourceId))
-        remember(view).apply {
-            appliedImageResource = resourceId
-            imageConfiguration = Configuration(view.resources.configuration)
-        }
+        imageResources[view] = ImageResource(resourceId, view.drawable, Configuration(view.resources.configuration))
     }
     fun visibility(view: View, value: Int) {
-        val old = remember(view)
-        if (!old.visibilityChanged) { old.visibility = view.visibility; old.visibilityChanged = true }
+        record(view, "visibility", view.visibility, value)
         view.visibility = value
     }
     fun tint(view: ImageView, color: Int) {
-        val old = remember(view)
-        if (!old.filterChanged) { old.filter = view.colorFilter; old.filterChanged = true }
+        val before = view.colorFilter
         view.setColorFilter(color)
+        record(view, "filter", before, view.colorFilter) { a, b -> a === b }
     }
     fun textColor(view: TextView, color: Int) {
-        val old = remember(view)
-        if (!old.colorsChanged) { old.colors = view.textColors; old.colorsChanged = true }
+        val before = view.textColors
         view.setTextColor(color)
+        record(view, "colors", before, view.textColors) { a, b -> a === b }
     }
-    fun restore(view: View) {
-        saved.remove(view)?.let { old ->
-            old.params?.let { view.layoutParams = copy(it) }
-            view.minimumWidth = old.minWidth; view.minimumHeight = old.minHeight
-            view.setPaddingRelative(old.padding[0], old.padding[1], old.padding[2], old.padding[3])
-            if (old.backgroundChanged) view.background = old.background
-            if (view is ImageView) {
-                if (old.imageChanged) view.setImageDrawable(old.image)
-                if (old.filterChanged) view.setColorFilter(old.filter)
+    /** Capture only the synchronous effects of the module-requested framework operation. */
+    fun iconStyle(view: ImageView, operation: () -> Unit) {
+        val names = listOf("mOriginalBackground", "mOriginalBackgroundColor", "mOriginalIconColor",
+            "mOriginalPadding", "mBackgroundColor", "mIconColor")
+        val fields = names.associateWith { access.nullableField(view, it).let { v -> if (v is Rect) Rect(v) else v } }
+        val background = view.background
+        val drawables = listOfNotNull(view.background, view.drawable,
+            fields["mOriginalBackground"] as? Drawable).distinct()
+        val filters = drawables.map { it to it.colorFilter }
+        try { operation() } finally {
+            fields.forEach { (name, before) -> record(view, "field:$name", before,
+                access.nullableField(view, name).let { if (it is Rect) Rect(it) else it }) }
+            record(view, "background", background, view.background) { a, b -> a === b }
+            filters.forEach { (drawable, before) ->
+                record(view, "drawable-filter:${System.identityHashCode(drawable)}",
+                    DrawableFilter(drawable, before), DrawableFilter(drawable, drawable.colorFilter)) { a, b ->
+                    a is DrawableFilter && b is DrawableFilter && a.drawable === b.drawable && a.filter === b.filter
+                }
             }
-            if (old.colorsChanged && view is TextView) view.setTextColor(old.colors)
-            if (old.visibilityChanged) view.visibility = old.visibility
-            old.fields.forEach { (name, value) -> access.setField(view, name, value) }
+        }
+    }
+    private data class DrawableFilter(val drawable: Drawable, val filter: ColorFilter?)
+    fun restore(view: View) {
+        if (view is ImageView) imageResources.remove(view)
+        saved.remove(view)?.forEach { (name, property) ->
+            when {
+                name == "params" -> property.restore(view.layoutParams) { view.layoutParams = copy(it as ViewGroup.LayoutParams) }
+                name.startsWith("edit") -> {
+                    val index = name.removePrefix("edit").toInt()
+                    val current = intArrayOf(view.minimumWidth, view.minimumHeight, view.paddingStart,
+                        view.paddingTop, view.paddingEnd, view.paddingBottom)
+                    property.restore(current[index]) { old ->
+                        current[index] = old as Int
+                        when (index) {
+                            0 -> view.minimumWidth = current[0]
+                            1 -> view.minimumHeight = current[1]
+                            else -> view.setPaddingRelative(current[2], current[3], current[4], current[5])
+                        }
+                    }
+                }
+                name == "background" -> property.restore(view.background) { view.background = it as Drawable? }
+                name == "image" && view is ImageView -> property.restore(view.drawable) { view.setImageDrawable(it as Drawable?) }
+                name == "filter" && view is ImageView -> property.restore(view.colorFilter) { view.setColorFilter(it as ColorFilter?) }
+                name == "colors" && view is TextView -> property.restore(view.textColors) { view.setTextColor(it as ColorStateList?) }
+                name == "visibility" -> property.restore(view.visibility) { view.visibility = it as Int }
+                name.startsWith("drawable-filter:") -> {
+                    // Read from the exact captured Drawable; never assign an old Drawable to a new view.
+                    (property.appliedValue() as? DrawableFilter)?.drawable?.let { drawable ->
+                        property.restore(DrawableFilter(drawable, drawable.colorFilter)) { old ->
+                            drawable.colorFilter = (old as DrawableFilter).filter
+                        }
+                    }
+                }
+                name.startsWith("field:") -> {
+                    val field = name.removePrefix("field:")
+                    property.restore(access.nullableField(view, field)) { access.setField(view, field, it) }
+                }
+            }
         }
         if (view is ViewGroup) for (i in 0 until view.childCount) restore(view.getChildAt(i))
     }
+
 }
 
 internal fun View.androidView(name: String): View? {

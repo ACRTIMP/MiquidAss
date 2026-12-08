@@ -13,7 +13,8 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.diagnostics.H4ScreenTrace
 
 /** H4 algorithms with top-down space inputs. No H3 capacity, A gate or F/W return replacement. */
-internal class H4AnchorHook(private val engine: BaseHook, private val disableScroll: Boolean) {
+internal class H4AnchorHook(private val engine: BaseHook, private val disableScroll: Boolean,
+                            private val diagnosticsEnabled: Boolean = true) {
     private val access = HostAccess()
     private var stateFeedback: H4StateFeedbackAdapter? = null
     private var reports = 0
@@ -132,7 +133,6 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
 
     fun install(loader: ClassLoader): AutoCloseable? {
         val producerType = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel\$notificationContainerBounds\$2\$1")
-        val capacity = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
         val floatType = Float::class.javaPrimitiveType!!
         val boundsType = loader.loadClass("com.android.systemui.common.shared.model.NotificationContainerBounds")
         // Fail installation as a unit if this firmware's captured-input contract changed.
@@ -185,13 +185,16 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                 if (space == null || original == null) original else
                     constructBounds.newInstance(space.top, space.bottom, access.field(original, "isAnimated"))
             }
-            after(capacity.getDeclaredMethod("invoke", Any::class.java, Any::class.java), "native-capacity-result") { chain, original ->
-                if (reports < 64) {
-                    val binder = access.field(requireNotNull(chain.thisObject), "f\$0")
-                    val calculator = access.field(binder, "notificationStackSizeCalculator")
-                    report("capacity-result count=$original compact=${access.field(calculator, "saveSpaceOnLockscreen")} algorithm=H4")
+            if (diagnosticsEnabled) {
+                val capacity = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
+                after(capacity.getDeclaredMethod("invoke", Any::class.java, Any::class.java), "native-capacity-result") { chain, original ->
+                    if (reports < 64) {
+                        val binder = access.field(requireNotNull(chain.thisObject), "f\$0")
+                        val calculator = access.field(binder, "notificationStackSizeCalculator")
+                        report("capacity-result count=$original compact=${access.field(calculator, "saveSpaceOnLockscreen")} algorithm=H4")
+                    }
+                    original
                 }
-                original
             }
             // Container prediction is distinct from row stacking: keep the chosen linear top.
             after(calculatedTop, "container-prediction") { chain, original ->
@@ -213,7 +216,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             catch (error: LinkageError) { engine.failure("h4-anchor.feedback-link", error); null }
         if (feedbackHooks == null) { installed.close(); sharedPublications.clear(); return null }
         stateFeedback = feedback
-        val consumers = try { H4PositionConsumerAdapter(engine, access, feedback) { vm, consumer, trace ->
+        val consumers = try { H4PositionConsumerAdapter(engine, access, feedback, diagnosticsEnabled) { vm, consumer, trace ->
             selected(vm, trace = trace, qualification = H4PositionPolicy.qualification(consumer))?.owner
         }.install(loader) }
             catch (error: Exception) { engine.failure("h4-anchor.consumers", error); null }

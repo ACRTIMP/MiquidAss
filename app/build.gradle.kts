@@ -12,8 +12,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.1.0-alpha16-h4anchor8-wallpaper-continuation1"
+        versionCode = 35
+        versionName = "0.1.0-alpha16-h4anchor8-cause-audit1"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.
