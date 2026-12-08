@@ -13,6 +13,7 @@ import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationIdentityDiag
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationTemplateDiag
 import com.forgetwolf.miquidass.hook.diagnostics.WallpaperDiag
+import com.forgetwolf.miquidass.hook.diagnostics.WallpaperStartupDiag
 import com.forgetwolf.miquidass.hook.cards.Hyper3NativeCardHook
 import com.forgetwolf.miquidass.hook.scroll.KeyguardScrollHook
 // import com.forgetwolf.miquidass.hook.scroll.p0.P0StageOneHook
@@ -28,6 +29,7 @@ class ModuleEntry : XposedModule() {
     private var diagnostics: AutoCloseable? = null
     private var geometryDiagnostics: AutoCloseable? = null
     private var wallpaperDiag: AutoCloseable? = null
+    private var wallpaperStartupDiag: AutoCloseable? = null
     private var wallpaperFix: AutoCloseable? = null
     private var notificationIdentity: AutoCloseable? = null
     private var notificationTemplates: AutoCloseable? = null
@@ -42,6 +44,20 @@ class ModuleEntry : XposedModule() {
         val engine = BaseHook(this)
         android.util.Log.i("MiquidAssDiag", "alpha16 entered SystemUI; sdk=${Build.VERSION.SDK_INT}")
         try {
+            // Install before placement/configuration can resolve host dependencies during startup.
+            if (Build.VERSION.SDK_INT == 37) {
+                try { wallpaperStartupDiag = WallpaperStartupDiag(engine).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("wallpaper-startup.initialize", error) }
+                catch (error: LinkageError) { engine.failure("wallpaper-startup.link", error) }
+                try {
+                    wallpaperDiag = WallpaperDiag(engine).install(param.classLoader)
+                    android.util.Log.i("MiquidAssDiag", "alpha16 wallpaperDiagInstalled=${wallpaperDiag != null}")
+                } catch (error: Exception) {
+                    engine.failure("wallpaper-diagnostics.initialize", error)
+                } catch (error: LinkageError) {
+                    engine.failure("wallpaper-diagnostics.link", error)
+                }
+            }
             val preferences = getRemotePreferences(Configuration.GROUP)
             val snapshot = SettingsSnapshot.decode(preferences.all)
             android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll}")
@@ -111,15 +127,6 @@ class ModuleEntry : XposedModule() {
                 catch (error: Exception) { engine.failure("wallpaper-fix.initialize", error) }
                 catch (error: LinkageError) { engine.failure("wallpaper-fix.link", error) }
 
-                // Independent wallpaper/AOD observation. Never changes behavior.
-                try {
-                    wallpaperDiag = WallpaperDiag(engine).install(param.classLoader)
-                    android.util.Log.i("MiquidAssDiag", "alpha16 wallpaperDiagInstalled=${wallpaperDiag != null}")
-                } catch (error: Exception) {
-                    engine.failure("wallpaper-diagnostics.initialize", error)
-                } catch (error: LinkageError) {
-                    engine.failure("wallpaper-diagnostics.link", error)
-                }
             }
             if (snapshot.disableKeyguardScroll && Build.VERSION.SDK_INT == 37) {
                 try {

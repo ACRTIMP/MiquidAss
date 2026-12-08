@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
 class WallpaperDiag(private val engine: BaseHook) {
     private val tag = "MiquidAssDiag"
 
-    companion object { const val REVISION = "wallpaper-diag-2-alpha12" }
+    companion object { const val REVISION = "wallpaper-diag-3-startup" }
     private val records = AtomicInteger()
     private val sequence = AtomicLong()
     private val runnable = ThreadLocal<String>()
@@ -29,7 +29,7 @@ class WallpaperDiag(private val engine: BaseHook) {
         val count = records.incrementAndGet()
         if (count <= 2400) Log.i(tag,
             "[WP] rev=$REVISION pid=${Process.myPid()} tid=${Process.myTid()} " +
-                "t=${SystemClock.elapsedRealtime()} seq=${sequence.incrementAndGet()} " +
+                "t=${SystemClock.elapsedRealtime()} ns=${SystemClock.elapsedRealtimeNanos()} seq=${sequence.incrementAndGet()} " +
                 "run=${runnable.get() ?: "none"} $message")
         else if (count == 2401) Log.i(tag, "[WP] rev=$REVISION pid=${Process.myPid()} limit=2400 reached")
     }
