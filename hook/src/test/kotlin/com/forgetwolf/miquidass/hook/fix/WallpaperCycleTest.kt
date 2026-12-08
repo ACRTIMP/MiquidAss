@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WallpaperCycleTest {
+    @Test fun eitherEventOrderingQueuesOnceAndHostSendInvalidatesQueuedWork() {
+        for (publicationFirst in listOf(false, true)) {
+            val state = WallpaperCycle()
+            val token = state.id
+            if (publicationFirst) assertFalse(state.queue(token))
+            state.miss(token)
+            // Miss completion can evaluate current published state; no ready cache needed.
+            assertTrue(state.queue(token))
+            assertFalse(state.queue(token))
+            state.resolve(token)
+            assertFalse(state.attempt(token))
+        }
+    }
+
     @Test fun oldTaskCannotCancelOrMarkANewCycle() {
         val state = WallpaperCycle()
         val old = state.id

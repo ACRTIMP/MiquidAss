@@ -7,12 +7,14 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Experimental replay of a missed wallpaper request, through the host's own controller/queue. */
+/** Completes a missed host request after real publication, using the host controller/queue. */
 class WallpaperTargetFix(private val engine: BaseHook, private val enabled: Boolean) {
     private val lock = Any()
     private val cycle = WallpaperCycle()
     private val records = AtomicInteger()
     private var closed = false
+    private data class Owner(val token: Long, val mediator: Any, val injector: Any)
+    private var pendingOwner: Owner? = null
     private data class RunContext(val cycle: Long, val edge: Boolean, val cached: Boolean?, var trueSent: Boolean = false)
     private val contexts = ThreadLocal<MutableList<RunContext>>()
     private lateinit var targetClass: Class<*>
@@ -21,11 +23,21 @@ class WallpaperTargetFix(private val engine: BaseHook, private val enabled: Bool
     private lateinit var setTarget: Method
 
     private fun log(event: String) {
-        val n = records.incrementAndGet()
-        if (n <= 1200) Log.i("MiquidAssFix", "[FIXWP] rev=wallpaper-fix-1-alpha14 " +
-            "pid=${Process.myPid()} tid=${Process.myTid()} t=${SystemClock.elapsedRealtime()} " +
-            "seq=$n toggle=$enabled $event")
-        else if (n == 1201) Log.i("MiquidAssFix", "[FIXWP] limit=1200 reached pid=${Process.myPid()}")
+        diagnostic {
+            val n = records.incrementAndGet()
+            if (n <= 1200) Log.i("MiquidAssFix", "[FIXWP] rev=wallpaper-fix-2-continuation " +
+                "pid=${Process.myPid()} tid=${Process.myTid()} t=${SystemClock.elapsedRealtime()} " +
+                "seq=$n toggle=$enabled $event")
+            else if (n == 1201) Log.i("MiquidAssFix", "[FIXWP] limit=1200 reached pid=${Process.myPid()}")
+        }
+    }
+    private inline fun diagnostic(block: () -> Unit) {
+        try { block() } catch (_: Exception) { } catch (_: LinkageError) { }
+    }
+    private fun reset() { cycle.reset(); pendingOwner = null }
+    private fun resolve(token: Long) {
+        cycle.resolve(token)
+        if (pendingOwner?.token == token) pendingOwner = null
     }
     private fun field(owner: Any, name: String): Any? {
         var type: Class<*>? = owner.javaClass
@@ -68,7 +80,11 @@ class WallpaperTargetFix(private val engine: BaseHook, private val enabled: Bool
                             if (!closed && phase == "after" && ctx != null && ctx.edge && ctx.cached == false &&
                                 !ctx.trueSent && cached() == false && bool(injector, "mKeyguardShowing") == true && ctx.cycle == cycle.id) {
                                 cycle.miss(ctx.cycle)
+                                // Repeated observations must not replace the identity of queued work.
+                                if (pendingOwner == null && cycle.eligible(ctx.cycle))
+                                    pendingOwner = Owner(ctx.cycle, field(injector, "keyguardViewMediator")!!, injector)
                                 log("event=edge.noSend cycle=${ctx.cycle} missedReason=unknown")
+                                evaluate("edge.complete", sourceEvent = true)
                             }
                         } finally {
                             if (!list.isNullOrEmpty()) list.removeAt(list.lastIndex)
@@ -78,13 +94,31 @@ class WallpaperTargetFix(private val engine: BaseHook, private val enabled: Bool
                 }
             }
             observe(setTarget, "sent") { chain, phase ->
-                if (phase == "before" && chain.getArg(0) == true) contexts.get()?.lastOrNull()?.trueSent = true
+                if (phase == "before" && chain.getArg(0) == true) {
+                    contexts.get()?.lastOrNull()?.trueSent = true
+                    synchronized(lock) { resolve(cycle.id) }
+                }
+            }
+            // Successful original publication only; never force initialization or rewrite its output.
+            after(method(loader.loadClass("com.android.keyguard.fullaod.MiuiFullAodManager"),
+                "updateFullAodEnable"), "publication") { _, result ->
+                synchronized(lock) { if (!closed) evaluate("fullAod.published", sourceEvent = true) }
+                result
+            }
+            observe(method(mediator, "handleHide"), "hide") { chain, phase ->
+                if (phase == "before") synchronized(lock) {
+                    if (pendingOwner == null || pendingOwner?.mediator === chain.thisObject) {
+                        log("event=cancel reason=handleHide cycle=${cycle.id}")
+                        reset()
+                    }
+                }
             }
             after(method(mediator, "setShowingLocked", b, b, String::class.java), "trigger") { chain, result ->
                 synchronized(lock) {
                     if (!closed) {
-                        if (chain.getArg(0) == false) cycle.reset()
-                        else evaluate(chain.thisObject!!, chain.getArg(2) as? String ?: "")
+                        if (chain.getArg(0) == false) reset()
+                        else if (pendingOwner?.mediator === chain.thisObject)
+                            evaluate(chain.getArg(2) as? String ?: "", sourceEvent = false)
                     }
                 }
                 result
@@ -93,21 +127,22 @@ class WallpaperTargetFix(private val engine: BaseHook, private val enabled: Bool
         log("event=install result=${installed != null}")
         if (installed == null) return null
         return AutoCloseable {
-            synchronized(lock) { closed = true; cycle.reset() }
+            synchronized(lock) { closed = true; reset() }
             installed.close()
         }
     }
 
-    // Called under lock; the original setShowingLocked already obtained this injector.
-    private fun evaluate(mediator: Any, reason: String) {
+    // Called under lock. Owner comes from the actual missed Runnable, never Lazy.get().
+    private fun evaluate(reason: String, sourceEvent: Boolean) {
+        val owner = pendingOwner ?: return
+        val injector = owner.injector
         val token = cycle.id
-        if (!cycle.eligible(token)) return
-        if (bool(mediator, "mShowing") != true || bool(mediator, "mOccluded") != false) return
-        if (bool(mediator, "mDozing") != true && !reason.startsWith("handleShowInner")) return
-        val lazy = field(mediator, "mKeyguardViewMediatorInjector")!!
-        val injector = lazy.javaClass.getMethod("get").apply { isAccessible = true }.invoke(lazy)!!
-        if (bool(injector, "mKeyguardShowing") != true) return
-        if (cached() == true) { cycle.resolve(token); log("event=resolved cycle=$token"); return }
+        if (owner.token != token || !cycle.eligible(token)) return
+        if (!qualified(owner, reason, sourceEvent)) {
+            log("event=defer cycle=$token source=$reason skip=state")
+            return
+        }
+        if (cached() == true) { resolve(token); log("event=resolved cycle=$token"); return }
         if (cached() != false) return
         val wallpaper = field(injector, "miuiKeyguardWallPaperManager")!!
         if (needDelay.invoke(wallpaper) != true || theme.invoke(null) != true) {
@@ -124,37 +159,46 @@ class WallpaperTargetFix(private val engine: BaseHook, private val enabled: Bool
         try {
             method(queue.javaClass, "execute", Runnable::class.java).invoke(queue, Runnable {
                 synchronized(lock) {
-                    if (closed || !cycle.active(token)) return@synchronized
+                    if (closed || pendingOwner !== owner || !cycle.active(token)) return@synchronized
                     try {
                         log("event=task.start cycle=$token")
-                        if (bool(mediator, "mShowing") != true || bool(mediator, "mOccluded") != false ||
-                            bool(injector, "mKeyguardShowing") != true ||
-                            (bool(mediator, "mDozing") != true && !reason.startsWith("handleShowInner"))) {
+                        if (!qualified(owner, reason, sourceEvent)) {
                             cycle.cancel(token); log("event=task.cancel cycle=$token reason=stateChanged")
                         } else if (cached() == true) {
-                            cycle.resolve(token); log("event=resolved cycle=$token")
+                            resolve(token); log("event=resolved cycle=$token")
                         } else if (cached() != false || needDelay.invoke(wallpaper) != true || theme.invoke(null) != true) {
                             cycle.cancel(token); log("event=task.cancel cycle=$token reason=conditionFalse")
                         } else if (cycle.attempt(token)) {
-                            log("event=apply cycle=$token arg=true wmBefore=${field(controller, "mWindowManager") != null} methodBefore=${field(controller, "mDeclaredMethod") != null}")
+                            pendingOwner = null
+                            diagnostic { log("event=apply cycle=$token source=$reason arg=true wmBefore=${field(controller, "mWindowManager") != null} methodBefore=${field(controller, "mDeclaredMethod") != null}") }
                             setTarget.invoke(controller, true)
-                            log("event=attempt.after cycle=$token cachedAfter=${cached()} wmAfter=${field(controller, "mWindowManager") != null} methodAfter=${field(controller, "mDeclaredMethod") != null} success=unverified")
+                            diagnostic { log("event=attempt.after cycle=$token cachedAfter=${cached()} wmAfter=${field(controller, "mWindowManager") != null} methodAfter=${field(controller, "mDeclaredMethod") != null} success=unverified") }
                         }
                     } catch (error: Exception) {
                         cycle.cancel(token)
                         log("event=error cycle=$token stage=task kind=${error.javaClass.simpleName}")
-                        engine.failure("wallpaper-fix.task", error)
+                        diagnostic { engine.failure("wallpaper-fix.task", error) }
                     } catch (error: LinkageError) {
                         cycle.cancel(token)
-                        engine.failure("wallpaper-fix.task-link", error)
+                        diagnostic { engine.failure("wallpaper-fix.task-link", error) }
                     }
                 }
             })
-            log("event=queue cycle=$token thread=uiOffload")
+            log("event=queue cycle=$token source=$reason thread=uiOffload")
         } catch (error: Exception) {
             cycle.cancel(token)
             log("event=error cycle=$token stage=queue kind=${error.javaClass.simpleName}")
             throw error
         }
+    }
+
+    private fun qualified(owner: Owner, reason: String, sourceEvent: Boolean): Boolean {
+        val mediator = owner.mediator
+        val state = field(mediator, "mKeyguardStateController") ?: return false
+        return WallpaperRequestPolicy.permits(
+            bool(mediator, "mShowing"), bool(mediator, "mOccluded"),
+            bool(owner.injector, "mKeyguardShowing"), bool(mediator, "mHiding"),
+            bool(mediator, "mWakeAndUnlocking"), bool(state, "mKeyguardGoingAway"),
+            sourceEvent, bool(mediator, "mDozing"), reason.startsWith("handleShowInner"))
     }
 }
