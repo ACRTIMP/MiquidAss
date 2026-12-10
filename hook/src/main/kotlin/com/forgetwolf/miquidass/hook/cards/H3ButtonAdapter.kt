@@ -41,10 +41,6 @@ internal class H3ButtonAdapter(private val access: HostAccess, private val state
             it.setPaddingRelative(0, 0, 0, 0)
         }
         state.field(button, "mPillDrawable", copy.findDrawableByLayerId(layerId))
-        state.edit(button) {
-            it.minimumHeight = maxOf(it.minimumHeight, d.header)
-            it.setPaddingRelative(it.paddingStart, 0, it.paddingEnd, 0)
-        }
         state.params(arrow) { it.size(width = d.button, height = d.button) }
         state.edit(arrow) { it.setPadding(d.arrowPadding, d.arrowPadding, d.arrowPadding, d.arrowPadding) }
         val expanded = access.field(button, "mExpanded") as Boolean

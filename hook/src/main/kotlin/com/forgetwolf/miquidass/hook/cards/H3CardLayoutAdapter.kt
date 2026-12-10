@@ -3,53 +3,139 @@ package com.forgetwolf.miquidass.hook.cards
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.RelativeLayout
 
-/** H3 layout constraints mapped to known H4 trees, without replacing content/RemoteViews. */
+/** Finite template plans. No measurement, clipping, image-loading or animation replacement. */
 internal class H3CardLayoutAdapter(private val state: CardViewState) {
-    private fun margin(view: View?, start: Int? = null, top: Int? = null, bottom: Int? = null) {
-        if (view == null) return
-        state.params(view) { it.margins(start = start, top = top, bottom = bottom) }
+    data class Plan(
+        val root: View, val template: CardTemplate, val column: View?, val row: View?,
+        val outer: View?, val text: View?, val picture: View?, val header: View?,
+        val line: View, val button: View, val icons: List<View>, val carriers: List<View>,
+    )
+
+    /** Resolve every required node and parent contract before the first write. */
+    fun prepare(root: View, template: CardTemplate): Plan {
+        fun required(name: String): View = requireNotNull(root.androidView(name)) { "missing-$name" }
+        fun margins(view: View) = require(view.layoutParams is ViewGroup.MarginLayoutParams) {
+            "missing-margin-lp:${view.javaClass.simpleName}"
+        }
+        val button = required("expand_button")
+        margins(button)
+        val column = when (template) {
+            CardTemplate.HEADERLESS -> required("notification_headerless_view_column")
+            CardTemplate.CONVERSATION -> null
+            else -> required("notification_main_column")
+        }
+        column?.let(::margins)
+        val row = if (template == CardTemplate.HEADERLESS) required("notification_headerless_view_row") else null
+        row?.let(::margins)
+        val outer = if (template == CardTemplate.BIG_TEXT || template == CardTemplate.BIG_PICTURE)
+            required("notification_main_column_container") else null
+        outer?.let(::margins)
+        if (outer != null) require(column?.parent === outer) { "unexpected-column-parent" }
+        val text = when (template) {
+            CardTemplate.BIG_TEXT -> required("big_text")
+            CardTemplate.BIG_PICTURE, CardTemplate.EXPANDED -> required("text")
+            else -> null
+        }
+        text?.let(::margins)
+        val picture = if (template == CardTemplate.BIG_PICTURE) required("big_picture") else null
+        picture?.let {
+            margins(it)
+            require(it.parent === outer && it.layoutParams is LinearLayout.LayoutParams) { "unexpected-picture-parent" }
+        }
+        val header = if (template != CardTemplate.HEADERLESS) required("notification_header") else null
+        header?.let { require(it is RelativeLayout) { "unsupported-header" }; margins(it) }
+        val line = requireNotNull(if (header != null) header.androidView("notification_top_line")
+            else root.androidView("notification_top_line")) { "missing-top-line" }
+        margins(line)
+        if (header != null) require(line.parent === header && button.parent === header &&
+            line.layoutParams is RelativeLayout.LayoutParams && button.layoutParams is RelativeLayout.LayoutParams) {
+            "unexpected-header-children"
+        }
+        // Conversation avatars and message icons are deliberately outside this geometry unit.
+        val icons = if (template == CardTemplate.CONVERSATION) emptyList() else
+            listOfNotNull(root.androidView("icon"), root.androidView("left_icon"))
+        require(template == CardTemplate.CONVERSATION || icons.isNotEmpty()) { "missing-icon" }
+        icons.forEach {
+            margins(it)
+            require(it.layoutParams is FrameLayout.LayoutParams || it.layoutParams is RelativeLayout.LayoutParams) {
+                "unsupported-icon-parent"
+            }
+            if (header != null) require(it.parent === header) { "unexpected-header-icon" }
+        }
+        val carriers = if (template == CardTemplate.CONVERSATION || template == CardTemplate.HEADERLESS)
+            emptyList() else listOfNotNull(root.androidView("actions_container"), root.androidView("smart_reply_container"))
+        carriers.forEach {
+            margins(it)
+            require(it.parent !== column) { "nested-action-carrier" }
+        }
+        return Plan(root, template, column, row, outer, text, picture, header, line, button, icons, carriers)
     }
 
-    fun apply(root: View, conversation: Boolean, d: H3CardDimensions, hasSecondLine: Boolean) {
-        val column = root.androidView("notification_headerless_view_column")
-        val header = root.androidView("notification_header")
-        if (column != null && !conversation) {
-            state.edit(root) { it.minimumHeight = d.header }
-            val inset = if (hasSecondLine) d.double else d.single
-            margin(column, top = inset, bottom = inset)
-            margin(root.androidView("notification_headerless_view_row"), start = d.contentStart)
-            root.androidView("notification_top_line")?.let { line ->
-                state.edit(line) { it.minimumHeight = d.line }
-                margin(line, top = 0)
-            }
-        } else if (!conversation) {
-            root.androidView("notification_main_column")?.let { main ->
-                margin(main, start = d.contentStart, top = d.contentTop)
-                root.androidView("text")?.let { margin(it, top = 0) }
-            }
-        }
-        if (!conversation) {
-            root.androidView("alternate_expand_target")?.let { state.params(it) { lp -> lp.size(width = d.contentStart) } }
-            listOf("icon", "left_icon").forEach { name -> root.androidView(name)?.let { icon ->
-                state.params(icon) { lp ->
-                    lp.size(width = d.icon, height = d.icon)
-                    lp.margins(start = d.start, top = 0, bottom = 0)
-                    lp.frameGravity(Gravity.START or Gravity.CENTER_VERTICAL)
-                    lp.relativeRule(RelativeLayout.CENTER_VERTICAL)
-                }
+    private fun margin(view: View, start: Int? = null, top: Int? = null,
+                       bottom: Int? = null, end: Int? = null) =
+        state.params(view) { it.margins(start, top, bottom, end) }
+
+    fun apply(p: Plan, d: H3CardDimensions, hasSecondLine: Boolean) {
+        val spacing = CardBodySpacing.of(p.template, hasSecondLine, d.contentStart, d.contentTop,
+            d.contentMargin, d.textTop, d.single, d.double)
+        if (p.template == CardTemplate.HEADERLESS) {
+            state.edit(p.root) { it.minimumHeight = d.headerlessMinimum }
+            margin(requireNotNull(p.row), start = d.contentStart)
+            margin(requireNotNull(p.column), top = spacing.columnTop, bottom = spacing.columnTop)
+            state.edit(p.line) { it.minimumHeight = d.line }
+            margin(p.line, top = 0)
+        } else if (p.template != CardTemplate.CONVERSATION) {
+            p.outer?.let { margin(it, top = spacing.outerTop, bottom = spacing.outerBottom) }
+            val column = requireNotNull(p.column)
+            margin(column, start = spacing.columnStartMargin, top = spacing.columnTop,
+                end = if (p.template == CardTemplate.BIG_PICTURE) d.contentEnd else null)
+            spacing.columnStartPadding?.let { start -> state.edit(column) {
+                it.setPaddingRelative(start, it.paddingTop, d.contentEnd, it.paddingBottom)
             } }
+            margin(requireNotNull(p.text), top = spacing.textTop)
+            p.picture?.let { margin(it, start = d.contentStart, end = d.contentEnd) }
+            p.carriers.forEach { margin(it, start = d.contentStart, end = d.contentEnd) }
         }
-        // Conversation's avatar/message geometry is its own layout. Do not shrink avatars
-        // or apply the ordinary 52dp column to its 80dp H3 conversation structure.
-        header?.let {
-            state.params(it) { lp -> lp.size(height = d.header) }
-            val topLine = it.androidView("notification_top_line")
-            topLine?.let { line ->
-                state.params(line) { lp -> lp.size(height = ViewGroup.LayoutParams.MATCH_PARENT) }
-                state.edit(line) { v -> v.setPaddingRelative(d.contentStart, v.paddingTop, v.paddingEnd, v.paddingBottom) }
+        p.header?.let { header ->
+            state.params(header) { it.size(height = d.header) }
+            state.params(p.line) {
+                it.size(height = ViewGroup.LayoutParams.MATCH_PARENT)
+                it.margins(top = 0, bottom = 0)
+                it.relativeRule(RelativeLayout.ALIGN_PARENT_TOP, 0)
+                it.relativeRule(RelativeLayout.ALIGN_PARENT_BOTTOM, 0)
+                it.relativeRule(RelativeLayout.CENTER_VERTICAL)
             }
+            state.edit(p.line) { it.setPaddingRelative(d.contentStart, it.paddingTop, it.paddingEnd, it.paddingBottom) }
+            state.params(p.button) {
+                it.size(height = ViewGroup.LayoutParams.WRAP_CONTENT)
+                it.margins(top = 0, bottom = 0)
+                it.relativeRule(RelativeLayout.ALIGN_PARENT_TOP, 0)
+                it.relativeRule(RelativeLayout.ALIGN_PARENT_BOTTOM, 0)
+                it.relativeRule(RelativeLayout.CENTER_VERTICAL)
+                it.relativeRule(RelativeLayout.ALIGN_PARENT_END)
+            }
+        }
+        // Includes Conversation. Button callbacks own only button internals.
+        state.edit(p.button) {
+            it.minimumHeight = maxOf(it.minimumHeight, d.header)
+            it.setPaddingRelative(it.paddingStart, 0, it.paddingEnd, 0)
+        }
+        if (p.template != CardTemplate.CONVERSATION) {
+            p.root.androidView("alternate_expand_target")?.let { view ->
+                state.params(view) { it.size(width = d.contentStart) }
+            }
+            p.icons.forEach { icon -> state.params(icon) {
+                it.size(width = d.icon, height = d.icon)
+                it.margins(start = d.start, top = 0, bottom = 0)
+                it.frameGravity(Gravity.START or Gravity.CENTER_VERTICAL)
+                it.relativeRule(RelativeLayout.ALIGN_PARENT_TOP, 0)
+                it.relativeRule(RelativeLayout.ALIGN_PARENT_BOTTOM, 0)
+                it.relativeRule(RelativeLayout.CENTER_VERTICAL)
+            } }
         }
     }
 }

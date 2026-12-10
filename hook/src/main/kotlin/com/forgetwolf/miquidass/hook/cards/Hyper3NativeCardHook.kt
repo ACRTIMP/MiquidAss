@@ -14,8 +14,11 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
     private val access = HostAccess()
     private val diagnostics = AdaptationDiagnostics("MiquidAssCard", "H3CARD", 240)
     private val state = CardViewState(access)
+    // Button lifecycle restores only its internals, never the template-owned external LP/padding.
+    private val buttonState = CardViewState(access)
+    private val headerGeometry = TemplateHeaderGeometry(access)
     private val layouts = H3CardLayoutAdapter(state)
-    private val buttons = H3ButtonAdapter(access, state)
+    private val buttons = H3ButtonAdapter(access, buttonState)
     private val icons = H3IconAdapter(access, state)
     private val buttonRoots = WeakHashMap<View, WeakReference<View>>()
     private val iconRoots = WeakHashMap<View, WeakReference<View>>()
@@ -36,12 +39,28 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         listOf("mPillDrawable", "mExpanded", "mNumber", "mDefaultPillColor", "mDefaultTextColor",
             "mHighlightPillColor", "mHighlightTextColor").forEach { button.getDeclaredField(it) }
         val allowed = setOf("NotificationTemplateViewWrapper", "NotificationHeaderViewWrapper",
-            "NotificationConversationTemplateViewWrapper")
+            "NotificationConversationTemplateViewWrapper", "NotificationBigTextTemplateViewWrapper",
+            "NotificationBigPictureTemplateViewWrapper")
         lateinit var lifecycle: CardReapplyLifecycle
         fun exit(root: View) {
-            state.restore(root)
-            buttonRoots.entries.removeAll { it.value.get() === root }
-            iconRoots.entries.removeAll { it.value.get() === root }
+            try { state.restore(root) } finally {
+                try { buttonState.restore(root) } finally {
+                    try { headerGeometry.restore(root) } finally {
+                        buttonRoots.entries.removeAll { it.value.get() === root }
+                        iconRoots.entries.removeAll { it.value.get() === root }
+                    }
+                }
+            }
+        }
+        fun rollback(root: View): Boolean = try {
+            exit(root)
+            true
+        } catch (error: Exception) {
+            engine.failure("native-cards.rollback", error)
+            false
+        } catch (error: LinkageError) {
+            engine.failure("native-cards.rollback-link", error)
+            false
         }
 
         fun skipReason(root: View): String? {
@@ -78,24 +97,36 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 diagnostics.record(root, "decision", "source=$source gen=${lifecycle.generation(root)} outcome=skip reason=$reason wrapper=${owner.javaClass.simpleName} restored=true")
                 return
             }
-            val conversation = root.javaClass.name == "com.android.internal.widget.ConversationLayout"
-            if (!conversation && root.tag !in setOf("base", "big") &&
-                root.javaClass.name != "android.view.NotificationHeaderView") {
-                exit(root)
-                diagnostics.record(root, "decision", "source=$source outcome=skip reason=unsupported-tree " +
-                    "wrapper=${owner.javaClass.simpleName} rootClass=${root.javaClass.simpleName} restored=true")
-                return
-            }
-            var stage = "resources"
+            var stage = "template-identity"
             try {
+                val host = rows[root]?.get() ?: return
+                // H4 assigns the private slot before wrap(). Group/public/HUN never borrow it.
+                val privateLayout = access.nullableField(host, "mPrivateLayout")
+                val normalSlot = privateLayout != null && listOf("mContractedChild", "mExpandedChild").any {
+                    access.nullableField(privateLayout, it) === root
+                }
+                val template = CardTemplate.resolve(owner.javaClass.simpleName, root.javaClass.name,
+                    root.tag as? String, !normalSlot || access.field(host, "mIsMinimized") == true)
+                if (template == null) {
+                    exit(root)
+                    diagnostics.record(root, "decision", "source=$source outcome=skip reason=unsupported-tree-or-slot " +
+                        "wrapper=${owner.javaClass.simpleName} rootClass=${root.javaClass.simpleName} restored=true")
+                    return
+                }
+                stage = "resources"
                 val dimensions = H3CardDimensions.read(root.context) // Before the first mutation.
                 diagnostics.record(root, "resources", "outcome=resolved densityDpi=${root.resources.configuration.densityDpi} " +
                     "fontScale=${root.resources.configuration.fontScale} icon=${dimensions.icon} " +
                     "contentStart=${dimensions.contentStart} single=${dimensions.single} double=${dimensions.double}")
                 stage = "layout"
                 val linePlan = builder.plan(root)
-                layouts.apply(root, conversation, dimensions, linePlan.lines.hasSecondLine)
-                if (!conversation) root.androidView("icon")?.let {
+                val layoutPlan = layouts.prepare(root, template)
+                require(button.isInstance(layoutPlan.button)) { "unsupported-expand-button" }
+                require(buttons.unsupportedReason(layoutPlan.button) == null) { "unsupported-button-internals" }
+                val headerPlan = if (template.hiddenHeader) headerGeometry.prepare(owner, host, dimensions) else null
+                layouts.apply(layoutPlan, dimensions, linePlan.lines.hasSecondLine)
+                headerPlan?.let { headerGeometry.apply(root, it) }
+                if (template != CardTemplate.CONVERSATION) root.androidView("icon")?.let {
                     iconRoots[it] = WeakReference(root)
                     icons.apply(it, dimensions)
                 }
@@ -106,18 +137,20 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                     buttons.apply(it, dimensions)
                 }
                 diagnostics.record(root, "decision", "source=$source outcome=constraints-applied " +
-                    "wrapper=${owner.javaClass.simpleName} gen=${lifecycle.generation(root)} conversation=$conversation " +
+                    "wrapper=${owner.javaClass.simpleName} gen=${lifecycle.generation(root)} template=$template " +
+                    "hiddenTarget=${headerPlan?.target} headerCacheApplied=${headerPlan != null} " +
                     "lineSource=${linePlan.source} secondLine=${linePlan.lines.hasSecondLine} " +
                     "button=${if (buttonResult == null) "absent" else if (buttonResult) "adapted" else "unsupported-structure"} " +
                     "buttonReason=${buttonView?.let(buttons::unsupportedReason) ?: "none"} " +
                     "layoutPending=${root.isLayoutRequested}")
+                headerPlan?.let { diagnostics.record(root, "header-input", headerGeometry.describe(root, it)) }
             } catch (error: Exception) {
-                state.restore(root)
-                diagnostics.record(root, "fallback", "source=$source stage=$stage error=${error.javaClass.simpleName} restored=true")
+                val restored = rollback(root)
+                diagnostics.record(root, "fallback", "source=$source stage=$stage error=${error.javaClass.simpleName} restored=$restored")
                 engine.failure("native-cards.template", error)
             } catch (error: LinkageError) {
-                state.restore(root)
-                diagnostics.record(root, "fallback", "source=$source stage=$stage error=${error.javaClass.simpleName} restored=true")
+                val restored = rollback(root)
+                diagnostics.record(root, "fallback", "source=$source stage=$stage error=${error.javaClass.simpleName} restored=$restored")
                 engine.failure("native-cards.template-link", error)
             }
         }
@@ -146,7 +179,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             // Host content updates may follow reapply-done. Apply absolute constraints;
             // do not restore an old baseline after RemoteViews has already written a new one.
             listOf("NotificationHeaderViewWrapper", "NotificationTemplateViewWrapper",
-                "NotificationConversationTemplateViewWrapper").forEach { name ->
+                "NotificationConversationTemplateViewWrapper", "NotificationBigTextTemplateViewWrapper",
+                "NotificationBigPictureTemplateViewWrapper").forEach { name ->
                 val method = loader.loadClass(path + name).getDeclaredMethod("onContentUpdated", row)
                 observe(method, "bind-$name") { chain, phase ->
                     val owner = requireNotNull(chain.thisObject)
@@ -166,7 +200,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                     val root = buttonRoots[view]?.get()
                     if (phase == "before") {
                         if (buttonUpdates.active(view) || (root != null && !updates.active(root) && !lifecycle.pending(root))) {
-                            if (buttonUpdates.enter(view)) state.restore(view)
+                            if (buttonUpdates.enter(view)) buttonState.restore(view)
                         }
                     } else if (buttonUpdates.leave(view) && root != null && !updates.active(root) && !lifecycle.pending(root)) {
                         if (phase == "after" && eligible(root)) {
@@ -176,11 +210,11 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                                     "outcome=${if (adapted) "adapted" else "unsupported-structure"} " +
                                     "reason=${buttons.unsupportedReason(view) ?: "none"}")
                             } catch (error: Exception) {
-                                state.restore(view)
+                                buttonState.restore(view)
                                 diagnostics.record(root, "fallback", "stage=button entry=$name error=${error.javaClass.simpleName} restored=true")
                                 engine.failure("native-cards.button", error)
                             } catch (error: LinkageError) {
-                                state.restore(view)
+                                buttonState.restore(view)
                                 diagnostics.record(root, "fallback", "stage=button entry=$name error=${error.javaClass.simpleName} restored=true")
                                 engine.failure("native-cards.button-link", error)
                             }
@@ -209,7 +243,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         icons.apply(icon, H3CardDimensions.read(root.context))
                         diagnostics.record(root, "icon", "entry=async-adjust outcome=adapted")
                     } else {
-                        state.restore(root)
+                        exit(root)
                         diagnostics.record(root, "decision", "source=icon outcome=skip reason=${checkedReason(root)} restored=true")
                     }
                 }

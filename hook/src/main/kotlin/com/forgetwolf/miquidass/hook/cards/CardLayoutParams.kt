@@ -9,8 +9,11 @@ internal object CardLayoutParams {
     private val startMargin by lazy {
         ViewGroup.MarginLayoutParams::class.java.getDeclaredField("startMargin").apply { isAccessible = true }
     }
+    private val endMargin by lazy {
+        ViewGroup.MarginLayoutParams::class.java.getDeclaredField("endMargin").apply { isAccessible = true }
+    }
 
-    enum class Kind { WIDTH, HEIGHT, START, TOP, BOTTOM, GRAVITY, RULE }
+    enum class Kind { WIDTH, HEIGHT, START, END, TOP, BOTTOM, GRAVITY, RULE }
 
     data class Field(val kind: Kind, val rule: Int = 0) {
         fun read(lp: ViewGroup.LayoutParams): Int = when (kind) {
@@ -19,6 +22,7 @@ internal object CardLayoutParams {
             // getMarginStart() substitutes leftMargin for an undefined start. Preserve the raw
             // sentinel so LTR/RTL can resolve again from the host's latest physical margins.
             Kind.START -> startMargin.getInt(lp as ViewGroup.MarginLayoutParams)
+            Kind.END -> endMargin.getInt(lp as ViewGroup.MarginLayoutParams)
             Kind.TOP -> (lp as ViewGroup.MarginLayoutParams).topMargin
             Kind.BOTTOM -> (lp as ViewGroup.MarginLayoutParams).bottomMargin
             Kind.GRAVITY -> (lp as FrameLayout.LayoutParams).gravity
@@ -29,6 +33,7 @@ internal object CardLayoutParams {
                 Kind.WIDTH -> lp.width = value
                 Kind.HEIGHT -> lp.height = value
                 Kind.START -> (lp as ViewGroup.MarginLayoutParams).marginStart = value
+                Kind.END -> (lp as ViewGroup.MarginLayoutParams).marginEnd = value
                 Kind.TOP -> (lp as ViewGroup.MarginLayoutParams).topMargin = value
                 Kind.BOTTOM -> (lp as ViewGroup.MarginLayoutParams).bottomMargin = value
                 Kind.GRAVITY -> (lp as FrameLayout.LayoutParams).gravity = value
@@ -43,9 +48,10 @@ internal object CardLayoutParams {
             width?.let { writes[Field(Kind.WIDTH)] = it }
             height?.let { writes[Field(Kind.HEIGHT)] = it }
         }
-        fun margins(start: Int? = null, top: Int? = null, bottom: Int? = null) {
+        fun margins(start: Int? = null, top: Int? = null, bottom: Int? = null, end: Int? = null) {
             if (lp !is ViewGroup.MarginLayoutParams) return
             start?.let { writes[Field(Kind.START)] = it }
+            end?.let { writes[Field(Kind.END)] = it }
             top?.let { writes[Field(Kind.TOP)] = it }
             bottom?.let { writes[Field(Kind.BOTTOM)] = it }
         }

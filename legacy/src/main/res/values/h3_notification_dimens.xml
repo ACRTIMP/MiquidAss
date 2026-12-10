@@ -11,6 +11,11 @@
     <dimen name="h3_notification_margin_oneline">16dp</dimen>
     <dimen name="h3_notification_margin_twoline">20dp</dimen>
     <dimen name="h3_notification_content_top">50dp</dimen>
+    <dimen name="h3_notification_content_end">16dp</dimen>
+    <dimen name="h3_notification_content_margin">20dp</dimen>
+    <!-- Retained framework semantics; module copies are used only if the named resource is absent. -->
+    <dimen name="h3_notification_headerless_min_height">56dp</dimen>
+    <dimen name="h3_notification_text_margin_top">6dp</dimen>
     <dimen name="h3_notification_button_size">24dp</dimen>
     <dimen name="h3_notification_button_icon_padding">2dp</dimen>
     <dimen name="h3_notification_button_number_padding">8dp</dimen>
