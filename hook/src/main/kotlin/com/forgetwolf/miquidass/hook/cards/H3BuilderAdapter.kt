@@ -43,12 +43,20 @@ internal class H3BuilderAdapter(private val access: HostAccess) {
         return Plan(if (hostExtra) lines.copy(showText = true) else lines, "bound-content-fallback")
     }
 
+    @Synchronized fun clear() { remoteInputs.clear(); rootInputs.clear() }
+
     fun install(into: BaseHook.Installation, loader: ClassLoader) = with(into) {
         val builder = loader.loadClass("android.app.Notification\$Builder")
         val params = loader.loadClass("android.app.Notification\$StandardTemplateParams")
         val result = loader.loadClass("android.app.Notification\$TemplateBindResult")
-        after(builder.getDeclaredMethod("applyStandardTemplate", Int::class.javaPrimitiveType, params, result),
-            "builder-lines") { chain, remote ->
+        val template = builder.getDeclaredMethod("applyStandardTemplate", Int::class.javaPrimitiveType, params, result)
+        val rv = loader.loadClass("android.widget.RemoteViews")
+        val applies = rv.declaredMethods.filter { it.name == "apply" && it.returnType == View::class.java }
+        require(applies.isNotEmpty()) { "Missing RemoteViews.apply entry" }
+        // Resolve the complete optional bridge before installing its first interceptor.
+        builder.getDeclaredField("mN")
+        listOf("mHideProgress", "mText", "mAllowTextWithProgress").forEach { params.getDeclaredField(it) }
+        after(template, "builder-lines") { chain, remote ->
             if (remote != null) {
                 val p = requireNotNull(chain.getArg(1))
                 val n = access.field(requireNotNull(chain.thisObject), "mN") as Notification
@@ -62,13 +70,11 @@ internal class H3BuilderAdapter(private val access: HostAccess) {
             remote
         }
         // Initial synchronous inflate: link the actual returned root to the observed RV.
-        val rv = loader.loadClass("android.widget.RemoteViews")
-        rv.declaredMethods.filter { it.name == "apply" && it.returnType == View::class.java }
-            .forEachIndexed { index, method ->
-                after(method, "builder-root-$index") { chain, view ->
-                    if (view is View) associate(view, chain.thisObject)
-                    view
-                }
+        applies.forEachIndexed { index, method ->
+            after(method, "builder-root-$index") { chain, view ->
+                if (view is View) associate(view, chain.thisObject)
+                view
             }
+        }
     }
 }

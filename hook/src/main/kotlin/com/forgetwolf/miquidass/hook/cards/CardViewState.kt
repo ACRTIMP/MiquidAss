@@ -7,10 +7,7 @@ import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.RelativeLayout
 import android.widget.TextView
 import com.forgetwolf.miquidass.hook.compat.HostAccess
 import java.util.WeakHashMap
@@ -18,6 +15,8 @@ import java.util.WeakHashMap
 /** Per-view original values only: values do not retain their weak-map key or parent. */
 internal class CardViewState(private val access: HostAccess) {
     private val saved = WeakHashMap<View, MutableMap<String, CardProperty<Any?>>>()
+    private data class ParamsState(val type: Class<*>, val fields: CardFields<CardLayoutParams.Field>)
+    private val savedParams = WeakHashMap<View, ParamsState>()
     private data class ImageResource(val id: Int, val drawable: Drawable?, val config: Configuration)
     private val imageResources = WeakHashMap<ImageView, ImageResource>()
 
@@ -30,14 +29,6 @@ internal class CardViewState(private val access: HostAccess) {
         else property.applied(before, after)
     }
 
-    private fun copy(lp: ViewGroup.LayoutParams?): ViewGroup.LayoutParams? = when (lp) {
-        null -> null
-        is RelativeLayout.LayoutParams -> RelativeLayout.LayoutParams(lp)
-        is FrameLayout.LayoutParams -> FrameLayout.LayoutParams(lp)
-        is LinearLayout.LayoutParams -> LinearLayout.LayoutParams(lp)
-        is ViewGroup.MarginLayoutParams -> ViewGroup.MarginLayoutParams(lp)
-        else -> ViewGroup.LayoutParams(lp)
-    }
     fun edit(view: View, block: (View) -> Unit) {
         val before = intArrayOf(view.minimumWidth, view.minimumHeight, view.paddingStart,
             view.paddingTop, view.paddingEnd, view.paddingBottom)
@@ -46,27 +37,13 @@ internal class CardViewState(private val access: HostAccess) {
             view.paddingTop, view.paddingEnd, view.paddingBottom)
         before.indices.forEach { record(view, "edit$it", before[it], after[it]) }
     }
-    fun params(view: View, block: (ViewGroup.LayoutParams) -> Unit) {
-        val before = copy(view.layoutParams) ?: return
-        val after = copy(before) ?: return
-        block(after)
-        if (sameParams(before, after)) return
-        record(view, "params", before, copy(after)) { a, b ->
-            a is ViewGroup.LayoutParams && b is ViewGroup.LayoutParams && sameParams(a, b)
-        }
-        view.layoutParams = after
-    }
-    private fun sameParams(a: ViewGroup.LayoutParams?, b: ViewGroup.LayoutParams): Boolean {
-        if (a == null || a.javaClass != b.javaClass || a.width != b.width || a.height != b.height) return false
-        if (a is ViewGroup.MarginLayoutParams && b is ViewGroup.MarginLayoutParams &&
-            (a.leftMargin != b.leftMargin || a.rightMargin != b.rightMargin || a.topMargin != b.topMargin ||
-                a.bottomMargin != b.bottomMargin || a.marginStart != b.marginStart || a.marginEnd != b.marginEnd)) return false
-        return when {
-            a is FrameLayout.LayoutParams && b is FrameLayout.LayoutParams -> a.gravity == b.gravity
-            a is LinearLayout.LayoutParams && b is LinearLayout.LayoutParams -> a.gravity == b.gravity && a.weight == b.weight
-            a is RelativeLayout.LayoutParams && b is RelativeLayout.LayoutParams -> a.rules.contentEquals(b.rules)
-            else -> true
-        }
+    fun params(view: View, block: (CardLayoutParams.Editor) -> Unit) {
+        val lp = view.layoutParams ?: return
+        val editor = CardLayoutParams.Editor(lp)
+        block(editor)
+        val entry = savedParams[view]?.takeIf { it.type == lp.javaClass }
+            ?: ParamsState(lp.javaClass, CardFields()).also { savedParams[view] = it }
+        if (editor.commit(entry.fields)) view.layoutParams = lp
     }
     fun field(view: View, name: String, value: Any?) {
         val before = access.nullableField(view, name).let { if (it is Rect) Rect(it) else it }
@@ -127,9 +104,16 @@ internal class CardViewState(private val access: HostAccess) {
     private data class DrawableFilter(val drawable: Drawable, val filter: ColorFilter?)
     fun restore(view: View) {
         if (view is ImageView) imageResources.remove(view)
+        savedParams.remove(view)?.let { entry ->
+            val lp = view.layoutParams
+            // A replacement of a different LP type belongs to the host; never resurrect ours.
+            if (lp != null && lp.javaClass == entry.type &&
+                entry.fields.restore({ it.read(lp) }, { field, value -> field.write(lp, value) })) {
+                view.layoutParams = lp
+            }
+        }
         saved.remove(view)?.forEach { (name, property) ->
             when {
-                name == "params" -> property.restore(view.layoutParams) { view.layoutParams = copy(it as ViewGroup.LayoutParams) }
                 name.startsWith("edit") -> {
                     val index = name.removePrefix("edit").toInt()
                     val current = intArrayOf(view.minimumWidth, view.minimumHeight, view.paddingStart,

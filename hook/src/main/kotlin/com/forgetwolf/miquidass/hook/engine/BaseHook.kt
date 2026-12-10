@@ -149,6 +149,7 @@ class BaseHook(private val module: XposedModule) {
         override fun close() {
             handles.asReversed().forEach { handle ->
                 try { handle.unhook() } catch (error: Exception) { failure("$id.unhook", error) }
+                catch (error: LinkageError) { failure("$id.unhook-link", error) }
             }
             handles.clear()
         }

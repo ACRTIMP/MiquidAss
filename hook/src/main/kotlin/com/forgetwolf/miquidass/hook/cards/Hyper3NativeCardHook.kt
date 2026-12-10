@@ -50,19 +50,29 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             if (access.call(owner, "isPromotedOngoing") == true) return "promoted"
             if (root.androidView("progress")?.visibility == View.VISIBLE) return "progress"
             val entry = access.call(owner, "getEntry")
-            if (access.call(entry, "isStickyAndNotDemoted") == true) return "sticky"
             val sbn = access.field(entry, "mSbn")
             val notification = access.call(sbn, "getNotification") as Notification
+            if (CardClassification.stickyAndNotDemoted(notification.flags,
+                    access.field(entry, "mIsDemoted") as Boolean)) return "sticky"
             if (miuiAction.invoke(null, notification) != null) return "miui-functional-action"
             // Ongoing functional controls (e.g. hotspot) retain their system card internals.
             return if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty())
                 "ongoing-control" else null
         }
-        fun eligible(root: View) = skipReason(root) == null
+        fun checkedReason(root: View): String? = try {
+            skipReason(root)
+        } catch (error: Exception) {
+            engine.failure("native-cards.classification", error)
+            "classification-unavailable"
+        } catch (error: LinkageError) {
+            engine.failure("native-cards.classification-link", error)
+            "classification-unavailable"
+        }
+        fun eligible(root: View) = checkedReason(root) == null
         fun apply(owner: Any, hostRow: Any?, source: String = "wrap") {
             val root = access.field(owner, "mView") as View
             if (hostRow != null) rows[root] = WeakReference(hostRow)
-            val reason = if (owner.javaClass.simpleName !in allowed) "unsupported-wrapper" else skipReason(root)
+            val reason = if (owner.javaClass.simpleName !in allowed) "unsupported-wrapper" else checkedReason(root)
             if (reason != null) {
                 exit(root)
                 diagnostics.record(root, "decision", "source=$source gen=${lifecycle.generation(root)} outcome=skip reason=$reason wrapper=${owner.javaClass.simpleName} restored=true")
@@ -112,8 +122,17 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             }
         }
         lifecycle = CardReapplyLifecycle(access, diagnostics, builder, ::exit) { owner, source -> apply(owner, null, source) }
+        fun clear() {
+            // One failed restoration must not strand the remaining roots or either registry.
+            rows.keys.toList().forEach { root ->
+                try { exit(root) }
+                catch (error: Exception) { engine.failure("native-cards.restore", error) }
+                catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
+            }
+            rows.clear(); buttonRoots.clear(); iconRoots.clear(); lifecycle.clear(); builder.clear()
+            updates.clear(); buttonUpdates.clear()
+        }
         val handles = engine.transaction("legacy.native-cards") {
-            builder.install(this, loader)
             lifecycle.install(this, loader)
             val wrap = wrapper.getDeclaredMethod("wrap", Context::class.java, View::class.java, row)
             after(wrap, "template") { chain, result ->
@@ -167,7 +186,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                             }
                         } else if (!eligible(root)) {
                             exit(root)
-                            diagnostics.record(root, "decision", "source=button outcome=skip reason=${skipReason(root)} restored=true")
+                            diagnostics.record(root, "decision", "source=button outcome=skip reason=${checkedReason(root)} restored=true")
                         }
                     }
                 }
@@ -176,7 +195,9 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 val view = chain.thisObject as View
                 val root = buttonRoots[view]?.get()
                 if (root != null && !updates.active(root) && !buttonUpdates.active(view) &&
-                    !lifecycle.pending(root) && eligible(root)) buttons.tint(view)
+                    !lifecycle.pending(root)) {
+                    if (eligible(root)) buttons.tint(view) else exit(root)
+                }
                 result
             }
             val iconType = loader.loadClass("com.android.internal.widget.NotificationRowIconView")
@@ -189,16 +210,26 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         diagnostics.record(root, "icon", "entry=async-adjust outcome=adapted")
                     } else {
                         state.restore(root)
-                        diagnostics.record(root, "decision", "source=icon outcome=skip reason=${skipReason(root)} restored=true")
+                        diagnostics.record(root, "decision", "source=icon outcome=skip reason=${checkedReason(root)} restored=true")
                     }
                 }
                 result
             }
         }
-        return handles?.let { AutoCloseable {
-            it.close()
-            rows.keys.toList().forEach(state::restore)
-            rows.clear(); buttonRoots.clear(); iconRoots.clear(); lifecycle.clear(); updates.clear(); buttonUpdates.clear()
-        } }
+        if (handles == null) {
+            clear()
+            return null
+        }
+        // Optional Builder observation has its own transaction. Missing contracts or partial
+        // installation failure roll back only this bridge; the bound-content plan remains usable.
+        val builderHandles = engine.transaction("legacy.native-cards.builder") { builder.install(this, loader) }
+        if (builderHandles == null) builder.clear()
+        return AutoCloseable {
+            try { builderHandles?.close() } finally {
+                try { handles.close() } finally {
+                    clear()
+                }
+            }
+        }
     }
 }

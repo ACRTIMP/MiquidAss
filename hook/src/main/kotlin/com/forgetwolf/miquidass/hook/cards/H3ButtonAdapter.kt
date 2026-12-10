@@ -45,7 +45,7 @@ internal class H3ButtonAdapter(private val access: HostAccess, private val state
             it.minimumHeight = maxOf(it.minimumHeight, d.header)
             it.setPaddingRelative(it.paddingStart, 0, it.paddingEnd, 0)
         }
-        state.params(arrow) { it.width = d.button; it.height = d.button }
+        state.params(arrow) { it.size(width = d.button, height = d.button) }
         state.edit(arrow) { it.setPadding(d.arrowPadding, d.arrowPadding, d.arrowPadding, d.arrowPadding) }
         val expanded = access.field(button, "mExpanded") as Boolean
         val count = (access.field(button, "mNumber") as Number).toInt()
