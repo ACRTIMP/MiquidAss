@@ -41,4 +41,26 @@ class ConfigurationTest {
             Configuration.SCHEMA to 1, Configuration.TOP_DOWN to "true",
         )))
     }
+
+    @Test fun whiteTextRecoveryIsOptInForExistingConfigurations() {
+        val existing = mapOf(Configuration.SCHEMA to 1, Configuration.TOP_DOWN to true,
+            Configuration.LEGACY_NATIVE to true, Configuration.WALLPAPER_FIX to true,
+            Configuration.DISABLE_KEYGUARD_SCROLL to true)
+        assertEquals(SettingsSnapshot(true, true, true, true), SettingsSnapshot.decode(existing))
+        assertEquals(SettingsSnapshot(true, true, true, true, true), SettingsSnapshot.decode(existing +
+            (Configuration.LOCKSCREEN_WHITE_TEXT_FIX to true)))
+    }
+
+    @Test fun whiteTextRecoveryCanBeEnabledWithoutPlacementOrLegacyCards() {
+        assertEquals(SettingsSnapshot(lockscreenWhiteTextFix = true), SettingsSnapshot.decode(mapOf(
+            Configuration.SCHEMA to 1, Configuration.LOCKSCREEN_WHITE_TEXT_FIX to true,
+        )))
+    }
+
+    @Test fun invalidWhiteTextPreferenceDoesNotEnableRecovery() {
+        assertFalse(SettingsSnapshot.decode(mapOf(
+            Configuration.SCHEMA to 1, Configuration.LOCKSCREEN_WHITE_TEXT_FIX to "true",
+        )).lockscreenWhiteTextFix)
+        assertFalse(SettingsSnapshot.decode(999, false, false, false, false, true).lockscreenWhiteTextFix)
+    }
 }

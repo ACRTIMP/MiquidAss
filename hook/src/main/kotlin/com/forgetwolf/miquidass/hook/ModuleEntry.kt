@@ -66,7 +66,7 @@ class ModuleEntry : XposedModule() {
             }
             val preferences = getRemotePreferences(Configuration.GROUP)
             val snapshot = SettingsSnapshot.decode(preferences.all)
-            android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll}")
+            android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll} whiteTextFix=${snapshot.lockscreenWhiteTextFix}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
             engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; legacyStageIgnored=true; placementRoute=H4_ANCHOR")
             if (audit.placement && snapshot.topDown && Build.VERSION.SDK_INT == 37) {
@@ -139,7 +139,7 @@ class ModuleEntry : XposedModule() {
                 catch (error: LinkageError) { engine.failure("wallpaper-fix.link", error) }
 
                 // Separate transaction; isolation profiles install no repair hooks.
-                if (snapshot.topDown && installed != null) {
+                if (snapshot.lockscreenWhiteTextFix) {
                     try { colorRecovery = NativeColorRecoveryHook(engine, audit.diagnostics).install(param.classLoader) }
                     catch (error: Exception) { engine.failure("native-color.initialize", error) }
                     catch (error: LinkageError) { engine.failure("native-color.link", error) }

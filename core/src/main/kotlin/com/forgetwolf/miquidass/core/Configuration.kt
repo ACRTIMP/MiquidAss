@@ -9,6 +9,7 @@ object Configuration {
     const val WALLPAPER_FIX = "wallpaper_target_fix"
     const val DISABLE_KEYGUARD_SCROLL = "disable_keyguard_scroll"
     const val LEGACY_NATIVE = "legacy_native_cards"
+    const val LOCKSCREEN_WHITE_TEXT_FIX = "lockscreen_white_text_fix"
 }
 
 data class SettingsSnapshot(
@@ -16,6 +17,7 @@ data class SettingsSnapshot(
     val legacyNative: Boolean = false,
     val wallpaperFix: Boolean = false,
     val disableKeyguardScroll: Boolean = false,
+    val lockscreenWhiteTextFix: Boolean = false,
 ) {
     companion object {
         fun decode(values: Map<String, *>): SettingsSnapshot = decode(
@@ -24,10 +26,12 @@ data class SettingsSnapshot(
             values[Configuration.LEGACY_NATIVE] as? Boolean ?: false,
             values[Configuration.WALLPAPER_FIX] as? Boolean ?: false,
             values[Configuration.DISABLE_KEYGUARD_SCROLL] as? Boolean ?: false,
+            values[Configuration.LOCKSCREEN_WHITE_TEXT_FIX] as? Boolean ?: false,
         )
 
-        fun decode(version: Int, topDown: Boolean, legacyNative: Boolean, wallpaperFix: Boolean = false, disableKeyguardScroll: Boolean = false): SettingsSnapshot =
-            if (version == Configuration.VERSION) SettingsSnapshot(topDown, legacyNative, wallpaperFix, disableKeyguardScroll)
+        fun decode(version: Int, topDown: Boolean, legacyNative: Boolean, wallpaperFix: Boolean = false,
+                   disableKeyguardScroll: Boolean = false, lockscreenWhiteTextFix: Boolean = false): SettingsSnapshot =
+            if (version == Configuration.VERSION) SettingsSnapshot(topDown, legacyNative, wallpaperFix, disableKeyguardScroll, lockscreenWhiteTextFix)
             else SettingsSnapshot()
     }
 }

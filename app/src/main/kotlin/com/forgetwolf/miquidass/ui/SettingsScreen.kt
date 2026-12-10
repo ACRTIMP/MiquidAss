@@ -18,7 +18,8 @@ import com.forgetwolf.miquidass.legacy.LegacyCardSupport
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
-    onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit, onDisableScrollChanged: (Boolean) -> Unit) {
+    onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit,
+    onDisableScrollChanged: (Boolean) -> Unit, onLockscreenWhiteTextFixChanged: (Boolean) -> Unit) {
     Scaffold(topBar = { TopAppBar(title = { Text("MiquidAss") }) }) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -48,6 +49,15 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
                 SettingSwitch("关闭澎湃 4 锁屏通知滚动",
                     "仅关闭普通锁屏通知列表的滚动；通知栏仍由系统处理。默认关闭，切换后需重启 SystemUI。",
                     state.settings.disableKeyguardScroll, true, onDisableScrollChanged)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("修复白字", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                SettingSwitch("锁屏白字",
+                    "实验性：修复退出 AOD 后原生通知正文残留白字。独立于通知排列，默认关闭；切换后需重启 SystemUI。",
+                    state.settings.lockscreenWhiteTextFix, true, onLockscreenWhiteTextFixChanged)
+                SettingSwitch("切换白字",
+                    "待实现：处理锁屏与 AOD 切换时，文字先变白、背景尚未变暗的短暂错位。",
+                    false, false, {})
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("锁屏壁纸", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
