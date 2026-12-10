@@ -2,6 +2,7 @@ package com.forgetwolf.miquidass.hook.fix.color
 
 import android.app.Notification
 import android.content.Context
+import android.content.res.Resources
 import android.os.Looper
 import android.view.View
 import com.forgetwolf.miquidass.hook.compat.HostAccess
@@ -27,9 +28,12 @@ internal class NativeColorRecoveryHost(loader: ClassLoader) {
     val cancellation: Method = taskClass.getDeclaredMethod("abort")
     private val full = controllerClass.getDeclaredField("mEnableFullAod")
     private val dark = controllerClass.getDeclaredField("mDarkMode")
-    // Host framework symbol, hidden from the public Android SDK; no numeric resource ID.
-    private val textColor = loader.loadClass("android.R\$color").getDeclaredField("materialColorShadow")
-        .apply { isAccessible = true }.getInt(null)
+    // Verified against the host DEX and framework resource table. JADX labels this operand
+    // materialColorShadow incorrectly; a resource entry need not have an android.R field.
+    // Resolve only the ID here; getColor below still uses each caller's themed Context.
+    private val textColor = Resources.getSystem()
+        .getIdentifier("materialColorOnSurface", "color", "android")
+        .also { check(it != 0) { "Missing android:color/materialColorOnSurface" } }
     private val google = loader.loadClass("com.miui.systemui.notification.NotificationSettingsHelper")
         .getDeclaredMethod("showGoogleStyle")
     private val native = loader.loadClass(base + "row.wrapper.NotificationViewWrapperInjector")
