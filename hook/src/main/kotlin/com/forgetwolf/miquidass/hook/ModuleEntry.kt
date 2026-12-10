@@ -2,6 +2,7 @@ package com.forgetwolf.miquidass.hook
 
 import android.os.Build
 import com.forgetwolf.miquidass.hook.fix.WallpaperTargetFix
+import com.forgetwolf.miquidass.hook.fix.color.NativeColorRecoveryHook
 import com.forgetwolf.miquidass.core.Configuration
 import com.forgetwolf.miquidass.core.SettingsSnapshot
 import com.forgetwolf.miquidass.hook.engine.BaseHook
@@ -31,6 +32,7 @@ class ModuleEntry : XposedModule() {
     private var wallpaperDiag: AutoCloseable? = null
     private var wallpaperStartupDiag: AutoCloseable? = null
     private var wallpaperFix: AutoCloseable? = null
+    private var colorRecovery: AutoCloseable? = null
     private var notificationIdentity: AutoCloseable? = null
     private var notificationTemplates: AutoCloseable? = null
     private var disableScroll: AutoCloseable? = null
@@ -135,6 +137,14 @@ class ModuleEntry : XposedModule() {
                 try { wallpaperFix = WallpaperTargetFix(engine, snapshot.wallpaperFix).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("wallpaper-fix.initialize", error) }
                 catch (error: LinkageError) { engine.failure("wallpaper-fix.link", error) }
+
+                // Separate transaction; isolation profiles install no repair hooks.
+                if (snapshot.topDown && installed != null) {
+                    try { colorRecovery = NativeColorRecoveryHook(engine, audit.diagnostics).install(param.classLoader) }
+                    catch (error: Exception) { engine.failure("native-color.initialize", error) }
+                    catch (error: LinkageError) { engine.failure("native-color.link", error) }
+                    engine.log("nativeColorRecoveryInstalled=${colorRecovery != null}; route=host-content-rebind")
+                }
 
             }
             if (audit.otherFeatures && snapshot.disableKeyguardScroll && Build.VERSION.SDK_INT == 37) {
