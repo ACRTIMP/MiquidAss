@@ -53,7 +53,7 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("修复白字", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 SettingSwitch("锁屏白字",
-                    "实验性：修复退出 AOD 后原生通知正文残留白字。独立于通知排列，默认关闭；切换后需重启 SystemUI。",
+                    "实验性：修复退出 AOD 后部分原生分组通知（如 USB）正文残留白字。仅原生通知样式、浅色模式且非玻璃材质时生效。独立于通知排列，默认关闭；切换后需重启 SystemUI。",
                     state.settings.lockscreenWhiteTextFix, true, onLockscreenWhiteTextFixChanged)
                 SettingSwitch("切换白字",
                     "待实现：处理锁屏与 AOD 切换时，文字先变白、背景尚未变暗的短暂错位。",

@@ -19,19 +19,29 @@ data class SettingsSnapshot(
     val disableKeyguardScroll: Boolean = false,
     val lockscreenWhiteTextFix: Boolean = false,
 ) {
+    /** Shared Boolean payload for both local storage and framework publication. */
+    fun booleans(): Map<String, Boolean> = mapOf(
+        Configuration.TOP_DOWN to topDown,
+        Configuration.LEGACY_NATIVE to legacyNative,
+        Configuration.WALLPAPER_FIX to wallpaperFix,
+        Configuration.DISABLE_KEYGUARD_SCROLL to disableKeyguardScroll,
+        Configuration.LOCKSCREEN_WHITE_TEXT_FIX to lockscreenWhiteTextFix,
+    )
+
     companion object {
         fun decode(values: Map<String, *>): SettingsSnapshot = decode(
-            values[Configuration.SCHEMA] as? Int ?: 0,
-            values[Configuration.TOP_DOWN] as? Boolean ?: false,
-            values[Configuration.LEGACY_NATIVE] as? Boolean ?: false,
-            values[Configuration.WALLPAPER_FIX] as? Boolean ?: false,
-            values[Configuration.DISABLE_KEYGUARD_SCROLL] as? Boolean ?: false,
-            values[Configuration.LOCKSCREEN_WHITE_TEXT_FIX] as? Boolean ?: false,
+            version = values[Configuration.SCHEMA] as? Int ?: 0,
+            topDown = values[Configuration.TOP_DOWN] as? Boolean ?: false,
+            legacyNative = values[Configuration.LEGACY_NATIVE] as? Boolean ?: false,
+            wallpaperFix = values[Configuration.WALLPAPER_FIX] as? Boolean ?: false,
+            disableKeyguardScroll = values[Configuration.DISABLE_KEYGUARD_SCROLL] as? Boolean ?: false,
+            lockscreenWhiteTextFix = values[Configuration.LOCKSCREEN_WHITE_TEXT_FIX] as? Boolean ?: false,
         )
 
         fun decode(version: Int, topDown: Boolean, legacyNative: Boolean, wallpaperFix: Boolean = false,
                    disableKeyguardScroll: Boolean = false, lockscreenWhiteTextFix: Boolean = false): SettingsSnapshot =
-            if (version == Configuration.VERSION) SettingsSnapshot(topDown, legacyNative, wallpaperFix, disableKeyguardScroll, lockscreenWhiteTextFix)
+            if (version == Configuration.VERSION) SettingsSnapshot(topDown = topDown, legacyNative = legacyNative, wallpaperFix = wallpaperFix,
+                disableKeyguardScroll = disableKeyguardScroll, lockscreenWhiteTextFix = lockscreenWhiteTextFix)
             else SettingsSnapshot()
     }
 }

@@ -138,14 +138,13 @@ class ModuleEntry : XposedModule() {
                 catch (error: Exception) { engine.failure("wallpaper-fix.initialize", error) }
                 catch (error: LinkageError) { engine.failure("wallpaper-fix.link", error) }
 
-                // Separate transaction; isolation profiles install no repair hooks.
-                if (snapshot.lockscreenWhiteTextFix) {
-                    try { colorRecovery = NativeColorRecoveryHook(engine, audit.diagnostics).install(param.classLoader) }
-                    catch (error: Exception) { engine.failure("native-color.initialize", error) }
-                    catch (error: LinkageError) { engine.failure("native-color.link", error) }
-                    engine.log("nativeColorRecoveryInstalled=${colorRecovery != null}; route=host-content-rebind")
-                }
-
+            }
+            // Independent feature; isolation profiles install no repair hooks.
+            if (audit.otherFeatures && snapshot.lockscreenWhiteTextFix && Build.VERSION.SDK_INT == 37) {
+                try { colorRecovery = NativeColorRecoveryHook(engine, audit.diagnostics).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("native-color.initialize", error) }
+                catch (error: LinkageError) { engine.failure("native-color.link", error) }
+                engine.log("nativeColorRecoveryInstalled=${colorRecovery != null}; route=host-content-rebind")
             }
             if (audit.otherFeatures && snapshot.disableKeyguardScroll && Build.VERSION.SDK_INT == 37) {
                 try {

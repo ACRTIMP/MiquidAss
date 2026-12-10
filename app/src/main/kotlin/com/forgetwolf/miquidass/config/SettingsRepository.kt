@@ -104,11 +104,8 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
                 }
                 val next = transform(mutable.value.settings)
                 val saved = local.edit().putInt(Configuration.SCHEMA, Configuration.VERSION)
-                    .putBoolean(Configuration.TOP_DOWN, next.topDown)
-                    .putBoolean(Configuration.DISABLE_KEYGUARD_SCROLL, next.disableKeyguardScroll)
-                    .putBoolean(Configuration.WALLPAPER_FIX, next.wallpaperFix)
-                    .putBoolean(Configuration.LOCKSCREEN_WHITE_TEXT_FIX, next.lockscreenWhiteTextFix)
-                    .putBoolean(Configuration.LEGACY_NATIVE, next.legacyNative).commit()
+                    .apply { next.booleans().forEach { (key, value) -> putBoolean(key, value) } }
+                    .commit()
                 if (!saved) {
                     mutable.value = mutable.value.copy(sync = "本地保存失败，设置未更改")
                     return@withLock
@@ -148,11 +145,8 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
             val settings = mutable.value.settings
             val saved = current.getRemotePreferences(Configuration.GROUP).edit()
                 .putInt(Configuration.SCHEMA, Configuration.VERSION)
-                .putBoolean(Configuration.TOP_DOWN, settings.topDown)
-                .putBoolean(Configuration.DISABLE_KEYGUARD_SCROLL, settings.disableKeyguardScroll)
-                .putBoolean(Configuration.WALLPAPER_FIX, settings.wallpaperFix)
-                .putBoolean(Configuration.LOCKSCREEN_WHITE_TEXT_FIX, settings.lockscreenWhiteTextFix)
-                .putBoolean(Configuration.LEGACY_NATIVE, settings.legacyNative).commit()
+                .apply { settings.booleans().forEach { (key, value) -> putBoolean(key, value) } }
+                .commit()
             check(saved) { "Remote preference commit failed" }
             mutable.value = mutable.value.copy(
                 connection = "${current.frameworkName} · API ${current.apiVersion}",
