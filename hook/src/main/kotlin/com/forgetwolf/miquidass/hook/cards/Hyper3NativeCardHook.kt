@@ -26,6 +26,9 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
     private val updates = OwnerNesting()
     private val buttonUpdates = OwnerNesting()
     private val builder = H3BuilderAdapter(access)
+    private val roleResolver = CardHostRoleResolver(access)
+    private val owners = WeakHashMap<View, WeakReference<Any>>()
+    private val appliedTemplates = WeakHashMap<View, CardTemplate>()
 
     fun install(loader: ClassLoader): AutoCloseable? {
         val path = "com.android.systemui.statusbar.notification.row.wrapper."
@@ -38,19 +41,25 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             .getDeclaredMethod("getMiuiAction", Notification::class.java)
         listOf("mPillDrawable", "mExpanded", "mNumber", "mDefaultPillColor", "mDefaultTextColor",
             "mHighlightPillColor", "mHighlightTextColor").forEach { button.getDeclaredField(it) }
-        val allowed = setOf("NotificationTemplateViewWrapper", "NotificationHeaderViewWrapper",
-            "NotificationConversationTemplateViewWrapper", "NotificationBigTextTemplateViewWrapper",
-            "NotificationBigPictureTemplateViewWrapper")
         lateinit var lifecycle: CardReapplyLifecycle
-        fun exit(root: View) {
+        var budget: CardContractedBudget? = null
+        fun exitGeometry(root: View) {
+            appliedTemplates.remove(root)
+            val budgetRow = budget?.withdraw(root)
             try { state.restore(root) } finally {
-                try { buttonState.restore(root) } finally {
-                    try { headerGeometry.restore(root) } finally {
-                        buttonRoots.entries.removeAll { it.value.get() === root }
-                        iconRoots.entries.removeAll { it.value.get() === root }
-                    }
+                try { headerGeometry.restore(root) } finally {
+                    iconRoots.entries.removeAll { it.value.get() === root }
+                    budgetRow?.let { budget?.refresh(it) }
                 }
             }
+        }
+        fun exitButton(root: View) {
+            try { buttonState.restore(root) } finally {
+                buttonRoots.entries.removeAll { it.value.get() === root }
+            }
+        }
+        fun exit(root: View) {
+            try { exitGeometry(root) } finally { exitButton(root) }
         }
         fun rollback(root: View): Boolean = try {
             exit(root)
@@ -63,11 +72,11 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             false
         }
 
-        fun skipReason(root: View): String? {
+        fun skipReason(root: View, body: Boolean): String? {
             if (google.invoke(null) != true) return "not-native-style"
             val owner = rows[root]?.get() ?: return "missing-row"
             if (access.call(owner, "isPromotedOngoing") == true) return "promoted"
-            if (root.androidView("progress")?.visibility == View.VISIBLE) return "progress"
+            if (body && root.androidView("progress")?.visibility == View.VISIBLE) return "progress"
             val entry = access.call(owner, "getEntry")
             val sbn = access.field(entry, "mSbn")
             val notification = access.call(sbn, "getNotification") as Notification
@@ -78,8 +87,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             return if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty())
                 "ongoing-control" else null
         }
-        fun checkedReason(root: View): String? = try {
-            skipReason(root)
+        fun checkedReason(root: View, body: Boolean = true): String? = try {
+            skipReason(root, body)
         } catch (error: Exception) {
             engine.failure("native-cards.classification", error)
             "classification-unavailable"
@@ -87,63 +96,103 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             engine.failure("native-cards.classification-link", error)
             "classification-unavailable"
         }
-        fun eligible(root: View) = checkedReason(root) == null
+        fun role(root: View): CardRole = rows[root]?.get()?.let { roleResolver.resolve(it, root) }
+            ?: CardRole.UNKNOWN
+        fun buttonEligible(root: View): Boolean {
+            if (checkedReason(root, false) != null) return false
+            val owner = owners[root]?.get() ?: return false
+            return CardButtonScope.supports(role(root), owner.javaClass.simpleName, root.javaClass.name, root.tag as? String)
+        }
+        fun iconEligible(root: View) = appliedTemplates.containsKey(root) && checkedReason(root) == null
+        budget = try {
+            CardContractedBudget(loader, access, engine, diagnostics) { root ->
+                appliedTemplates[root] == CardTemplate.HEADERLESS && role(root).contracted && checkedReason(root) == null
+            }
+        } catch (error: Exception) {
+            engine.failure("native-cards.budget-contract", error); null
+        } catch (error: LinkageError) {
+            engine.failure("native-cards.budget-contract-link", error); null
+        }
+        val budgetHandles = budget?.let { candidate ->
+            engine.transaction("legacy.native-cards.budget") { candidate.install(this) }
+                .also { candidate.markInstalled(it != null) }
+        }
         fun apply(owner: Any, hostRow: Any?, source: String = "wrap") {
             val root = access.field(owner, "mView") as View
             if (hostRow != null) rows[root] = WeakReference(hostRow)
-            val reason = if (owner.javaClass.simpleName !in allowed) "unsupported-wrapper" else checkedReason(root)
-            if (reason != null) {
-                exit(root)
-                diagnostics.record(root, "decision", "source=$source gen=${lifecycle.generation(root)} outcome=skip reason=$reason wrapper=${owner.javaClass.simpleName} restored=true")
+            owners[root] = WeakReference(owner)
+            val commonReason = checkedReason(root, false)
+            if (commonReason != null) {
+                val restored = rollback(root)
+                diagnostics.record(root, "decision", "source=$source outcome=skip reason=$commonReason restored=$restored")
                 return
             }
-            var stage = "template-identity"
+            var stage = "role"
             try {
                 val host = rows[root]?.get() ?: return
-                // H4 assigns the private slot before wrap(). Group/public/HUN never borrow it.
-                val privateLayout = access.nullableField(host, "mPrivateLayout")
-                val normalSlot = privateLayout != null && listOf("mContractedChild", "mExpandedChild").any {
-                    access.nullableField(privateLayout, it) === root
-                }
-                val template = CardTemplate.resolve(owner.javaClass.simpleName, root.javaClass.name,
-                    root.tag as? String, !normalSlot || access.field(host, "mIsMinimized") == true)
-                if (template == null) {
-                    exit(root)
-                    diagnostics.record(root, "decision", "source=$source outcome=skip reason=unsupported-tree-or-slot " +
-                        "wrapper=${owner.javaClass.simpleName} rootClass=${root.javaClass.simpleName} restored=true")
-                    return
-                }
-                stage = "resources"
-                val dimensions = H3CardDimensions.read(root.context) // Before the first mutation.
-                diagnostics.record(root, "resources", "outcome=resolved densityDpi=${root.resources.configuration.densityDpi} " +
-                    "fontScale=${root.resources.configuration.fontScale} icon=${dimensions.icon} " +
-                    "contentStart=${dimensions.contentStart} single=${dimensions.single} double=${dimensions.double}")
-                stage = "layout"
-                val linePlan = builder.plan(root)
-                val layoutPlan = layouts.prepare(root, template)
-                require(button.isInstance(layoutPlan.button)) { "unsupported-expand-button" }
-                require(buttons.unsupportedReason(layoutPlan.button) == null) { "unsupported-button-internals" }
-                val headerPlan = if (template.hiddenHeader) headerGeometry.prepare(owner, host, dimensions) else null
-                layouts.apply(layoutPlan, dimensions, linePlan.lines.hasSecondLine)
-                headerPlan?.let { headerGeometry.apply(root, it) }
-                if (template != CardTemplate.CONVERSATION) root.androidView("icon")?.let {
-                    iconRoots[it] = WeakReference(root)
-                    icons.apply(it, dimensions)
-                }
+                val currentRole = roleResolver.resolve(host, root)
+                val template = if (access.field(host, "mIsMinimized") == true) null else
+                    CardTemplate.resolve(owner.javaClass.simpleName, root.javaClass.name, root.tag as? String, currentRole)
+                val bodyReason = checkedReason(root)
+                val dimensions = H3CardDimensions.read(root.context)
+                var bodyApplied = false
+                var geometryReason = bodyReason ?: if (template == null) "unsupported-body-role-or-template" else "none"
+                if (template != null && bodyReason == null) {
+                    try {
+                        stage = "body-preflight"
+                        val layoutPlan = layouts.prepare(root, template)
+                        require(button.isInstance(layoutPlan.button)) { "unsupported-expand-button" }
+                        if (template == CardTemplate.HEADERLESS) requireNotNull(budget).prepare(root, host)
+                        val headerPlan = if (template.hiddenHeader) headerGeometry.prepare(owner, host, dimensions) else null
+                        val linePlan = builder.plan(root)
+                        stage = "body-apply"
+                        layouts.apply(layoutPlan, dimensions, linePlan.lines.hasSecondLine)
+                        headerPlan?.let { headerGeometry.apply(root, it) }
+                        if (template != CardTemplate.CONVERSATION) root.androidView("icon")?.let {
+                            iconRoots[it] = WeakReference(root)
+                            icons.apply(it, dimensions)
+                        }
+                        appliedTemplates[root] = template
+                        if (template == CardTemplate.HEADERLESS) requireNotNull(budget).publish(root, host)
+                        else budget?.withdraw(root)?.let { budget?.refresh(it) }
+                        bodyApplied = true
+                        diagnostics.record(root, "geometry", "source=$source role=$currentRole template=$template " +
+                            "outcome=adapted lineSource=${linePlan.source} secondLine=${linePlan.lines.hasSecondLine}")
+                        headerPlan?.let { diagnostics.record(root, "header-input", headerGeometry.describe(root, it)) }
+                    } catch (error: Exception) {
+                        exitGeometry(root)
+                        geometryReason = "${stage}:${error.javaClass.simpleName}"
+                        engine.failure("native-cards.geometry", error)
+                    } catch (error: LinkageError) {
+                        exitGeometry(root)
+                        geometryReason = "${stage}:${error.javaClass.simpleName}"
+                        engine.failure("native-cards.geometry-link", error)
+                    }
+                } else exitGeometry(root)
                 stage = "button"
                 val buttonView = root.androidView("expand_button")?.takeIf(button::isInstance)
-                val buttonResult = buttonView?.let {
-                    buttonRoots[it] = WeakReference(root)
-                    buttons.apply(it, dimensions)
+                val buttonAllowed = CardButtonScope.supports(currentRole, owner.javaClass.simpleName,
+                    root.javaClass.name, root.tag as? String)
+                val buttonReason = when {
+                    !buttonAllowed -> "unsupported-button-role-or-template"
+                    buttonView == null -> "missing-standard-button"
+                    else -> buttons.unsupportedReason(buttonView)
                 }
-                diagnostics.record(root, "decision", "source=$source outcome=constraints-applied " +
-                    "wrapper=${owner.javaClass.simpleName} gen=${lifecycle.generation(root)} template=$template " +
-                    "hiddenTarget=${headerPlan?.target} headerCacheApplied=${headerPlan != null} " +
-                    "lineSource=${linePlan.source} secondLine=${linePlan.lines.hasSecondLine} " +
-                    "button=${if (buttonResult == null) "absent" else if (buttonResult) "adapted" else "unsupported-structure"} " +
-                    "buttonReason=${buttonView?.let(buttons::unsupportedReason) ?: "none"} " +
-                    "layoutPending=${root.isLayoutRequested}")
-                headerPlan?.let { diagnostics.record(root, "header-input", headerGeometry.describe(root, it)) }
+                var buttonApplied = false
+                if (buttonReason == null && buttonView != null) {
+                    try {
+                        buttonApplied = buttons.apply(buttonView, dimensions)
+                        if (buttonApplied) buttonRoots[buttonView] = WeakReference(root) else exitButton(root)
+                    } catch (error: Exception) {
+                        exitButton(root); engine.failure("native-cards.button", error)
+                    } catch (error: LinkageError) {
+                        exitButton(root); engine.failure("native-cards.button-link", error)
+                    }
+                } else exitButton(root)
+                diagnostics.record(root, "decision", "source=$source role=$currentRole template=$template " +
+                    "outcome=${if (bodyApplied) "constraints-applied" else if (buttonApplied) "button-only" else "host"} " +
+                    "geometry=$bodyApplied geometryReason=$geometryReason button=$buttonApplied " +
+                    "buttonReason=${buttonReason ?: "none"} gen=${lifecycle.generation(root)}")
             } catch (error: Exception) {
                 val restored = rollback(root)
                 diagnostics.record(root, "fallback", "source=$source stage=$stage error=${error.javaClass.simpleName} restored=$restored")
@@ -162,7 +211,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 catch (error: Exception) { engine.failure("native-cards.restore", error) }
                 catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
             }
-            rows.clear(); buttonRoots.clear(); iconRoots.clear(); lifecycle.clear(); builder.clear()
+            rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear()
+            budget?.clear(); lifecycle.clear(); builder.clear()
             updates.clear(); buttonUpdates.clear()
         }
         val handles = engine.transaction("legacy.native-cards") {
@@ -203,7 +253,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                             if (buttonUpdates.enter(view)) buttonState.restore(view)
                         }
                     } else if (buttonUpdates.leave(view) && root != null && !updates.active(root) && !lifecycle.pending(root)) {
-                        if (phase == "after" && eligible(root)) {
+                        if (phase == "after" && buttonEligible(root)) {
                             try {
                                 val adapted = buttons.apply(view, H3CardDimensions.read(root.context))
                                 diagnostics.record(root, "button", "entry=$name gen=${lifecycle.generation(root)} " +
@@ -218,8 +268,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                                 diagnostics.record(root, "fallback", "stage=button entry=$name error=${error.javaClass.simpleName} restored=true")
                                 engine.failure("native-cards.button-link", error)
                             }
-                        } else if (!eligible(root)) {
-                            exit(root)
+                        } else if (!buttonEligible(root)) {
+                            exitButton(root)
                             diagnostics.record(root, "decision", "source=button outcome=skip reason=${checkedReason(root)} restored=true")
                         }
                     }
@@ -230,7 +280,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 val root = buttonRoots[view]?.get()
                 if (root != null && !updates.active(root) && !buttonUpdates.active(view) &&
                     !lifecycle.pending(root)) {
-                    if (eligible(root)) buttons.tint(view) else exit(root)
+                    if (buttonEligible(root)) buttons.tint(view) else exitButton(root)
                 }
                 result
             }
@@ -239,7 +289,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 val icon = chain.thisObject as View
                 val root = iconRoots[icon]?.get()
                 if (root != null && !updates.active(root) && !lifecycle.pending(root)) {
-                    if (eligible(root)) {
+                    if (iconEligible(root)) {
                         icons.apply(icon, H3CardDimensions.read(root.context))
                         diagnostics.record(root, "icon", "entry=async-adjust outcome=adapted")
                     } else {
@@ -251,7 +301,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             }
         }
         if (handles == null) {
-            clear()
+            try { clear() } finally { budgetHandles?.close(); budget?.markInstalled(false) }
             return null
         }
         // Optional Builder observation has its own transaction. Missing contracts or partial
@@ -261,7 +311,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         return AutoCloseable {
             try { builderHandles?.close() } finally {
                 try { handles.close() } finally {
-                    clear()
+                    try { clear() } finally { budgetHandles?.close(); budget?.markInstalled(false) }
                 }
             }
         }

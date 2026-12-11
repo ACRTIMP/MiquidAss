@@ -13,6 +13,7 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
         val root: View, val template: CardTemplate, val column: View?, val row: View?,
         val outer: View?, val text: View?, val picture: View?, val header: View?,
         val line: View, val button: View, val icons: List<View>, val carriers: List<View>,
+        val collapsedText: View?, val collapsedTextContainer: View?,
     )
 
     /** Resolve every required node and parent contract before the first write. */
@@ -25,10 +26,19 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
         margins(button)
         val column = when (template) {
             CardTemplate.HEADERLESS -> required("notification_headerless_view_column")
-            CardTemplate.CONVERSATION -> null
+            CardTemplate.CONVERSATION, CardTemplate.PUBLIC_HEADER -> null
             else -> required("notification_main_column")
         }
         column?.let(::margins)
+        val collapsedText = if (template == CardTemplate.HEADERLESS) required("text") else null
+        val collapsedTextContainer = collapsedText?.let { text ->
+            margins(text)
+            requireNotNull(text.parent as? View).also { parent ->
+                require(parent.javaClass.name == "com.android.internal.widget.NotificationVanishingFrameLayout" &&
+                    parent.parent === root.androidView("notification_main_column")) { "unsupported-collapsed-text-parent" }
+                margins(parent)
+            }
+        }
         val row = if (template == CardTemplate.HEADERLESS) required("notification_headerless_view_row") else null
         row?.let(::margins)
         val outer = if (template == CardTemplate.BIG_TEXT || template == CardTemplate.BIG_PICTURE)
@@ -66,13 +76,14 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
             }
             if (header != null) require(it.parent === header) { "unexpected-header-icon" }
         }
-        val carriers = if (template == CardTemplate.CONVERSATION || template == CardTemplate.HEADERLESS)
+        val carriers = if (template == CardTemplate.CONVERSATION || template == CardTemplate.PUBLIC_HEADER || template == CardTemplate.HEADERLESS)
             emptyList() else listOfNotNull(root.androidView("actions_container"), root.androidView("smart_reply_container"))
         carriers.forEach {
             margins(it)
             require(it.parent !== column) { "nested-action-carrier" }
         }
-        return Plan(root, template, column, row, outer, text, picture, header, line, button, icons, carriers)
+        return Plan(root, template, column, row, outer, text, picture, header, line, button, icons, carriers,
+            collapsedText, collapsedTextContainer)
     }
 
     private fun margin(view: View, start: Int? = null, top: Int? = null,
@@ -88,7 +99,9 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
             margin(requireNotNull(p.column), top = spacing.columnTop, bottom = spacing.columnTop)
             state.edit(p.line) { it.minimumHeight = d.line }
             margin(p.line, top = 0)
-        } else if (p.template != CardTemplate.CONVERSATION) {
+            margin(requireNotNull(p.collapsedTextContainer), bottom = 0)
+            margin(requireNotNull(p.collapsedText), top = 0)
+        } else if (p.template != CardTemplate.CONVERSATION && p.template != CardTemplate.PUBLIC_HEADER) {
             p.outer?.let { margin(it, top = spacing.outerTop, bottom = spacing.outerBottom) }
             val column = requireNotNull(p.column)
             margin(column, start = spacing.columnStartMargin, top = spacing.columnTop,
