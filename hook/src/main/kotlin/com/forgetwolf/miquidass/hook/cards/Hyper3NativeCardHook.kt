@@ -43,14 +43,19 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             "mHighlightPillColor", "mHighlightTextColor").forEach { button.getDeclaredField(it) }
         lateinit var lifecycle: CardReapplyLifecycle
         var budget: CardContractedBudget? = null
+        val groups = try { GroupCardGeometry(loader, access) }
+        catch (error: Exception) { engine.failure("native-cards.group-contract", error); null }
+        catch (error: LinkageError) { engine.failure("native-cards.group-contract-link", error); null }
         fun exitGeometry(root: View) {
             geometryDiagnostics.cancel(root)
             appliedTemplates.remove(root)
             val budgetRow = budget?.withdraw(root)
-            try { state.restore(root) } finally {
-                try { headerGeometry.restore(root) } finally {
-                    iconRoots.entries.removeAll { it.value.get() === root }
-                    budgetRow?.let { budget?.refresh(it) }
+            try { groups?.restore(root) } finally {
+                try { state.restore(root) } finally {
+                    try { headerGeometry.restore(root) } finally {
+                        iconRoots.entries.removeAll { it.value.get() === root }
+                        budgetRow?.let { budget?.refresh(it) }
+                    }
                 }
             }
         }
@@ -104,7 +109,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             val owner = owners[root]?.get() ?: return false
             return CardButtonScope.supports(role(root), owner.javaClass.simpleName, root.javaClass.name, root.tag as? String)
         }
-        fun iconEligible(root: View) = appliedTemplates.containsKey(root) && checkedReason(root) == null
+        fun iconEligible(root: View) = (appliedTemplates.containsKey(root) || groups?.applied(root) == true) &&
+            checkedReason(root) == null
         budget = try {
             CardContractedBudget(loader, access, engine, diagnostics) { root ->
                 appliedTemplates[root] == CardTemplate.HEADERLESS && role(root).contracted && checkedReason(root) == null
@@ -135,11 +141,38 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 val template = if (access.field(host, "mIsMinimized") == true) null else
                     CardTemplate.resolve(owner.javaClass.simpleName, root.javaClass.name, root.tag as? String, currentRole)
                 val bodyReason = checkedReason(root)
+                val groupReason = if (currentRole == CardRole.GROUP_HEADER)
+                    groups?.unsupportedReason(root, host) ?: if (groups == null) "group-capability-unavailable" else null
+                    else null
                 val dimensions = H3CardDimensions.read(root.context)
                 var bodyApplied = false
                 var collapsedTrace: H3BuilderAdapter.Plan? = null
-                var geometryReason = bodyReason ?: if (template == null) "unsupported-body-role-or-template" else "none"
-                if (template != null && bodyReason == null) {
+                var geometryReason = bodyReason ?: groupReason ?: if (template == null) "unsupported-body-role-or-template" else "none"
+                if (currentRole == CardRole.GROUP_HEADER && bodyReason == null && groupReason == null && groups != null) {
+                    try {
+                        stage = "group-preflight"
+                        val plan = groups.prepare(root, host)
+                        require(buttons.unsupportedReason(plan.button) == null) { "unsupported-group-button-internals" }
+                        stage = "group-apply"
+                        groups.apply(plan, dimensions)
+                        val icon = requireNotNull(root.androidView("icon"))
+                        icons.apply(icon, dimensions)
+                        iconRoots[icon] = WeakReference(root)
+                        bodyApplied = true
+                        geometryReason = "none"
+                        diagnostics.record(root, "group-input", "source=$source outcome=adapted ${groups.describe(plan)}")
+                    } catch (error: Exception) {
+                        exitGeometry(root)
+                        geometryReason = "$stage:${error.javaClass.simpleName}"
+                        diagnostics.record(root, "fallback", "source=$source stage=$stage error=${error.javaClass.simpleName} restored=true")
+                        engine.failure("native-cards.group", error)
+                    } catch (error: LinkageError) {
+                        exitGeometry(root)
+                        geometryReason = "$stage:${error.javaClass.simpleName}"
+                        diagnostics.record(root, "fallback", "source=$source stage=$stage error=${error.javaClass.simpleName} restored=true")
+                        engine.failure("native-cards.group-link", error)
+                    }
+                } else if (template != null && bodyReason == null) {
                     try {
                         stage = "body-preflight"
                         val layoutPlan = layouts.prepare(root, template)
@@ -210,6 +243,21 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             }
         }
         lifecycle = CardReapplyLifecycle(access, diagnostics, builder, ::exit) { owner, source -> apply(owner, null, source) }
+        val groupHandles = groups?.let { candidate ->
+            engine.transaction("legacy.native-cards.group") {
+                candidate.install(this, { root, entry ->
+                    val adapted = candidate.applied(root)
+                    exit(root)
+                    if (adapted) diagnostics.record(root, "group-boundary", "entry=$entry outcome=restored")
+                }) { container, source ->
+                    val header = access.nullableField(container, "mGroupHeader") as? View
+                    val owner = access.nullableField(container, "mGroupHeaderWrapper")
+                    val host = access.nullableField(container, "mContainingNotification")
+                    if (header != null && owner != null && host != null && !lifecycle.pending(header))
+                        apply(owner, host, source)
+                }
+            }.also { candidate.markInstalled(it != null) }
+        }
         fun clear() {
             // One failed restoration must not strand the remaining roots or either registry.
             rows.keys.toList().forEach { root ->
@@ -218,7 +266,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
             }
             rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear()
-            geometryDiagnostics.clear(); budget?.clear(); lifecycle.clear(); builder.clear()
+            geometryDiagnostics.clear(); groups?.clear(); budget?.clear(); lifecycle.clear(); builder.clear()
             updates.clear(); buttonUpdates.clear()
         }
         val handles = engine.transaction("legacy.native-cards") {
@@ -307,7 +355,10 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             }
         }
         if (handles == null) {
-            try { clear() } finally { budgetHandles?.close(); budget?.markInstalled(false) }
+            try { clear() } finally {
+                groupHandles?.close(); groups?.markInstalled(false)
+                budgetHandles?.close(); budget?.markInstalled(false)
+            }
             return null
         }
         // Optional Builder observation has its own transaction. Missing contracts or partial
@@ -317,7 +368,10 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         return AutoCloseable {
             try { builderHandles?.close() } finally {
                 try { handles.close() } finally {
-                    try { clear() } finally { budgetHandles?.close(); budget?.markInstalled(false) }
+                    try { clear() } finally {
+                        groupHandles?.close(); groups?.markInstalled(false)
+                        budgetHandles?.close(); budget?.markInstalled(false)
+                    }
                 }
             }
         }
