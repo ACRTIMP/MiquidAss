@@ -2,7 +2,6 @@ package com.forgetwolf.miquidass.hook.cards
 
 import android.view.View
 import com.forgetwolf.miquidass.hook.compat.HostAccess
-import com.forgetwolf.miquidass.hook.diagnostics.AdaptationDiagnostics
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -10,7 +9,7 @@ import java.util.WeakHashMap
 /** Observe SystemUI's own apply/listener/cancel lifecycle. Never invoke, wrap or retry it. */
 internal class CardReapplyLifecycle(
     private val access: HostAccess,
-    private val diagnostics: AdaptationDiagnostics,
+    private val diagnostics: CardDiagnostics,
     private val builder: H3BuilderAdapter,
     private val restore: (View) -> Unit,
     private val apply: (Any, String) -> Unit,

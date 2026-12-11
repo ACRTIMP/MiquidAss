@@ -5,14 +5,13 @@ import android.content.Context
 import android.view.View
 import com.forgetwolf.miquidass.hook.compat.HostAccess
 import com.forgetwolf.miquidass.hook.engine.BaseHook
-import com.forgetwolf.miquidass.hook.diagnostics.AdaptationDiagnostics
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /** Hook wiring only. Card geometry, button state and resource provenance are separate. */
 class Hyper3NativeCardHook(private val engine: BaseHook) {
     private val access = HostAccess()
-    private val diagnostics = AdaptationDiagnostics("MiquidAssCard", "H3CARD", 240)
+    private val diagnostics = CardDiagnostics()
     private val state = CardViewState(access)
     // Button lifecycle restores only its internals, never the template-owned external LP/padding.
     private val buttonState = CardViewState(access)

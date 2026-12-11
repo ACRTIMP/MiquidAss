@@ -3,7 +3,6 @@ package com.forgetwolf.miquidass.hook.cards
 import android.content.Context
 import android.view.View
 import com.forgetwolf.miquidass.hook.compat.HostAccess
-import com.forgetwolf.miquidass.hook.diagnostics.AdaptationDiagnostics
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
@@ -15,7 +14,7 @@ internal class CardContractedBudget(
     loader: ClassLoader,
     private val access: HostAccess,
     private val engine: BaseHook,
-    private val diagnostics: AdaptationDiagnostics,
+    private val diagnostics: CardDiagnostics,
     private val eligible: (View) -> Boolean,
 ) {
     private val rowType = loader.loadClass("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow")
