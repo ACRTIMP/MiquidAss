@@ -24,12 +24,10 @@ class CardTemplateTest {
             "com.android.internal.widget.ConversationLayout"))
     }
 
-    @Test fun conversationKeepsHeaderSupportWithoutOrdinaryBodyOrHiddenCache() {
+    @Test fun conversationDoesNotBorrowStandardHeaderGeometry() {
         val template = resolve("NotificationConversationTemplateViewWrapper", "conversation", false,
             "com.android.internal.widget.ConversationLayout")
-        assertEquals(CardTemplate.CONVERSATION, template)
-        assertFalse(requireNotNull(template).hiddenHeader)
-        assertEquals(CardBodySpacing(null, null, null, null, null, null), spacing(template))
+        assertNull(template)
     }
 
     private fun spacing(template: CardTemplate, second: Boolean = false) =

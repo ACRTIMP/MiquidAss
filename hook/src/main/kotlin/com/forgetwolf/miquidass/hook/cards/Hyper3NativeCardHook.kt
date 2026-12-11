@@ -29,6 +29,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
     private val roleResolver = CardHostRoleResolver(access)
     private val owners = WeakHashMap<View, WeakReference<Any>>()
     private val appliedTemplates = WeakHashMap<View, CardTemplate>()
+    private val geometryDiagnostics = CardGeometryDiagnostics()
 
     fun install(loader: ClassLoader): AutoCloseable? {
         val path = "com.android.systemui.statusbar.notification.row.wrapper."
@@ -44,6 +45,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         lateinit var lifecycle: CardReapplyLifecycle
         var budget: CardContractedBudget? = null
         fun exitGeometry(root: View) {
+            geometryDiagnostics.cancel(root)
             appliedTemplates.remove(root)
             val budgetRow = budget?.withdraw(root)
             try { state.restore(root) } finally {
@@ -136,6 +138,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 val bodyReason = checkedReason(root)
                 val dimensions = H3CardDimensions.read(root.context)
                 var bodyApplied = false
+                var collapsedTrace: H3BuilderAdapter.Plan? = null
                 var geometryReason = bodyReason ?: if (template == null) "unsupported-body-role-or-template" else "none"
                 if (template != null && bodyReason == null) {
                     try {
@@ -148,7 +151,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         stage = "body-apply"
                         layouts.apply(layoutPlan, dimensions, linePlan.lines.hasSecondLine)
                         headerPlan?.let { headerGeometry.apply(root, it) }
-                        if (template != CardTemplate.CONVERSATION) root.androidView("icon")?.let {
+                        root.androidView("icon")?.let {
                             iconRoots[it] = WeakReference(root)
                             icons.apply(it, dimensions)
                         }
@@ -156,6 +159,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         if (template == CardTemplate.HEADERLESS) requireNotNull(budget).publish(root, host)
                         else budget?.withdraw(root)?.let { budget?.refresh(it) }
                         bodyApplied = true
+                        if (template == CardTemplate.HEADERLESS) collapsedTrace = linePlan
                         diagnostics.record(root, "geometry", "source=$source role=$currentRole template=$template " +
                             "outcome=adapted lineSource=${linePlan.source} secondLine=${linePlan.lines.hasSecondLine}")
                         headerPlan?.let { diagnostics.record(root, "header-input", headerGeometry.describe(root, it)) }
@@ -189,6 +193,9 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         exitButton(root); engine.failure("native-cards.button-link", error)
                     }
                 } else exitButton(root)
+                // Pair only after both outer geometry and internal button adaptation have ended.
+                collapsedTrace?.let { geometryDiagnostics.applied(root, host, currentRole,
+                    lifecycle.generation(root), it.source, it.lines.hasSecondLine) }
                 diagnostics.record(root, "decision", "source=$source role=$currentRole template=$template " +
                     "outcome=${if (bodyApplied) "constraints-applied" else if (buttonApplied) "button-only" else "host"} " +
                     "geometry=$bodyApplied geometryReason=$geometryReason button=$buttonApplied " +
@@ -212,7 +219,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
             }
             rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear()
-            budget?.clear(); lifecycle.clear(); builder.clear()
+            geometryDiagnostics.clear(); budget?.clear(); lifecycle.clear(); builder.clear()
             updates.clear(); buttonUpdates.clear()
         }
         val handles = engine.transaction("legacy.native-cards") {

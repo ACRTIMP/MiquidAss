@@ -20,6 +20,8 @@ internal object CardButtonScope {
             else -> false
         }
         CardRole.MINIMIZED_HEADER, CardRole.UNKNOWN -> false
-        else -> CardTemplate.resolve(wrapper, rootClass, tag, role) != null
+        else -> (wrapper == "NotificationConversationTemplateViewWrapper" &&
+            rootClass == "com.android.internal.widget.ConversationLayout" && tag == "conversation") ||
+            CardTemplate.resolve(wrapper, rootClass, tag, role) != null
     }
 }

@@ -26,7 +26,7 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
         margins(button)
         val column = when (template) {
             CardTemplate.HEADERLESS -> required("notification_headerless_view_column")
-            CardTemplate.CONVERSATION, CardTemplate.PUBLIC_HEADER -> null
+            CardTemplate.PUBLIC_HEADER -> null
             else -> required("notification_main_column")
         }
         column?.let(::margins)
@@ -41,6 +41,13 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
         }
         val row = if (template == CardTemplate.HEADERLESS) required("notification_headerless_view_row") else null
         row?.let(::margins)
+        if (template == CardTemplate.HEADERLESS) {
+            val touch = required("expand_button_touch_container")
+            require(touch is FrameLayout && button.parent === touch && touch.parent === row &&
+                column?.parent === row && row?.parent === root && button.layoutParams is FrameLayout.LayoutParams &&
+                touch.layoutParams.height == ViewGroup.LayoutParams.MATCH_PARENT &&
+                row.layoutParams.height == ViewGroup.LayoutParams.MATCH_PARENT) { "unsupported-collapsed-button-parent" }
+        }
         val outer = if (template == CardTemplate.BIG_TEXT || template == CardTemplate.BIG_PICTURE)
             required("notification_main_column_container") else null
         outer?.let(::margins)
@@ -65,10 +72,8 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
             line.layoutParams is RelativeLayout.LayoutParams && button.layoutParams is RelativeLayout.LayoutParams) {
             "unexpected-header-children"
         }
-        // Conversation avatars and message icons are deliberately outside this geometry unit.
-        val icons = if (template == CardTemplate.CONVERSATION) emptyList() else
-            listOfNotNull(root.androidView("icon"), root.androidView("left_icon"))
-        require(template == CardTemplate.CONVERSATION || icons.isNotEmpty()) { "missing-icon" }
+        val icons = listOfNotNull(root.androidView("icon"), root.androidView("left_icon"))
+        require(icons.isNotEmpty()) { "missing-icon" }
         icons.forEach {
             margins(it)
             require(it.layoutParams is FrameLayout.LayoutParams || it.layoutParams is RelativeLayout.LayoutParams) {
@@ -76,7 +81,7 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
             }
             if (header != null) require(it.parent === header) { "unexpected-header-icon" }
         }
-        val carriers = if (template == CardTemplate.CONVERSATION || template == CardTemplate.PUBLIC_HEADER || template == CardTemplate.HEADERLESS)
+        val carriers = if (template == CardTemplate.PUBLIC_HEADER || template == CardTemplate.HEADERLESS)
             emptyList() else listOfNotNull(root.androidView("actions_container"), root.androidView("smart_reply_container"))
         carriers.forEach {
             margins(it)
@@ -101,7 +106,14 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
             margin(p.line, top = 0)
             margin(requireNotNull(p.collapsedTextContainer), bottom = 0)
             margin(requireNotNull(p.collapsedText), top = 0)
-        } else if (p.template != CardTemplate.CONVERSATION && p.template != CardTemplate.PUBLIC_HEADER) {
+            // H3 material base includes WRAP_CONTENT + END|CENTER_VERTICAL for both
+            // line counts. H4's Builder changes the single-line height to MATCH_PARENT;
+            // restore the legacy XML contract after binding, not a measured pixel offset.
+            state.params(p.button) {
+                it.size(height = ViewGroup.LayoutParams.WRAP_CONTENT)
+                it.frameGravity(Gravity.END or Gravity.CENTER_VERTICAL)
+            }
+        } else if (p.template != CardTemplate.PUBLIC_HEADER) {
             p.outer?.let { margin(it, top = spacing.outerTop, bottom = spacing.outerBottom) }
             val column = requireNotNull(p.column)
             margin(column, start = spacing.columnStartMargin, top = spacing.columnTop,
@@ -132,23 +144,21 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
                 it.relativeRule(RelativeLayout.ALIGN_PARENT_END)
             }
         }
-        // Includes Conversation. Button callbacks own only button internals.
+        // Button callbacks own only internals. Conversation never enters this geometry plan.
         state.edit(p.button) {
             it.minimumHeight = maxOf(it.minimumHeight, d.header)
             it.setPaddingRelative(it.paddingStart, 0, it.paddingEnd, 0)
         }
-        if (p.template != CardTemplate.CONVERSATION) {
-            p.root.androidView("alternate_expand_target")?.let { view ->
-                state.params(view) { it.size(width = d.contentStart) }
-            }
-            p.icons.forEach { icon -> state.params(icon) {
-                it.size(width = d.icon, height = d.icon)
-                it.margins(start = d.start, top = 0, bottom = 0)
-                it.frameGravity(Gravity.START or Gravity.CENTER_VERTICAL)
-                it.relativeRule(RelativeLayout.ALIGN_PARENT_TOP, 0)
-                it.relativeRule(RelativeLayout.ALIGN_PARENT_BOTTOM, 0)
-                it.relativeRule(RelativeLayout.CENTER_VERTICAL)
-            } }
+        p.root.androidView("alternate_expand_target")?.let { view ->
+            state.params(view) { it.size(width = d.contentStart) }
         }
+        p.icons.forEach { icon -> state.params(icon) {
+            it.size(width = d.icon, height = d.icon)
+            it.margins(start = d.start, top = 0, bottom = 0)
+            it.frameGravity(Gravity.START or Gravity.CENTER_VERTICAL)
+            it.relativeRule(RelativeLayout.ALIGN_PARENT_TOP, 0)
+            it.relativeRule(RelativeLayout.ALIGN_PARENT_BOTTOM, 0)
+            it.relativeRule(RelativeLayout.CENTER_VERTICAL)
+        } }
     }
 }

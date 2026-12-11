@@ -2,7 +2,7 @@ package com.forgetwolf.miquidass.hook.cards
 
 /** Root identity only. A matching descendant never turns a heads-up root into a normal card. */
 internal enum class CardTemplate(val hiddenHeader: Boolean = false) {
-    HEADERLESS, EXPANDED(true), BIG_TEXT(true), BIG_PICTURE(true), CONVERSATION, PUBLIC_HEADER;
+    HEADERLESS, EXPANDED(true), BIG_TEXT(true), BIG_PICTURE(true), PUBLIC_HEADER;
 
     companion object {
         fun resolve(wrapper: String, rootClass: String, tag: String?, excludedSlot: Boolean): CardTemplate? {
@@ -22,9 +22,7 @@ internal enum class CardTemplate(val hiddenHeader: Boolean = false) {
                 }
                 "NotificationBigTextTemplateViewWrapper" -> if (tag == "bigText") BIG_TEXT else null
                 "NotificationBigPictureTemplateViewWrapper" -> if (tag == "bigPicture") BIG_PICTURE else null
-                "NotificationConversationTemplateViewWrapper" ->
-                    if (rootClass == "com.android.internal.widget.ConversationLayout") CONVERSATION else null
-                else -> null // Group/minimized/HUN geometry remains with H4.
+                else -> null // Conversation/group/minimized/HUN geometry remains with H4.
             }
         }
     }
@@ -43,7 +41,7 @@ internal data class CardBodySpacing(
             CardTemplate.EXPANDED -> CardBodySpacing(null, null, contentTop, contentStart, null, textTop)
             CardTemplate.BIG_TEXT -> CardBodySpacing(contentTop, contentMargin, 0, 0, contentStart, textTop)
             CardTemplate.BIG_PICTURE -> CardBodySpacing(contentTop, null, 0, contentStart, null, textTop)
-            CardTemplate.CONVERSATION, CardTemplate.PUBLIC_HEADER -> CardBodySpacing(null, null, null, null, null, null)
+            CardTemplate.PUBLIC_HEADER -> CardBodySpacing(null, null, null, null, null, null)
         }
         fun hiddenTranslation(contentMargin: Int, contentTop: Int): Int = contentMargin - contentTop
     }

@@ -47,11 +47,16 @@ class CardRoleTest {
             CardBodySpacing.of(CardTemplate.PUBLIC_HEADER, true, 91, 83, 37, 11, 19, 29))
     }
 
-    @Test fun privateConversationStillKeepsItsHeaderAndButtonPlan() {
+    @Test fun conversationButtonsDoNotGrantStandardHeaderGeometry() {
         val wrapper = "NotificationConversationTemplateViewWrapper"
         val root = "com.android.internal.widget.ConversationLayout"
-        assertEquals(CardTemplate.CONVERSATION, template(CardRole.PRIVATE_EXPANDED, wrapper, root, "conversation"))
-        assertTrue(CardButtonScope.supports(CardRole.PRIVATE_EXPANDED, wrapper, root, "conversation"))
+        for (role in listOf(CardRole.PRIVATE_CONTRACTED, CardRole.PRIVATE_EXPANDED,
+            CardRole.PUBLIC_CONTRACTED, CardRole.PUBLIC_EXPANDED)) {
+            assertNull(template(role, wrapper, root, "conversation"))
+            assertTrue(CardButtonScope.supports(role, wrapper, root, "conversation"))
+        }
+        assertFalse(CardButtonScope.supports(CardRole.PRIVATE_CONTRACTED, wrapper, header, "conversation"))
+        assertFalse(CardButtonScope.supports(CardRole.PRIVATE_CONTRACTED, wrapper, root, "compactMessagingHUN"))
         assertFalse(CardButtonScope.supports(CardRole.HEADS_UP, wrapper, root, "conversation"))
     }
 }
