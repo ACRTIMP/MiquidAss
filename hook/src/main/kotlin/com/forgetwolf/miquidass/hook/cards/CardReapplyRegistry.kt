@@ -9,22 +9,46 @@ internal class CardReapplyRegistry {
         val root = WeakReference(root)
         val wrapper = WeakReference(wrapper)
         val tracker = WeakReference(tracker)
+        var withdrawn: Boolean = false
+            internal set
     }
     private data class State(var generation: Long = 0, var current: Pass? = null)
     private val roots = WeakHashMap<Any, State>()
     private val trackers = WeakHashMap<Any, MutableMap<Int, Pass>>()
+    private val listeners = WeakHashMap<Any, Pass>()
 
     @Synchronized fun begin(root: Any, wrapper: Any, tracker: Any, inflationId: Int): Pass {
         val state = roots.getOrPut(root) { State() }
         val pass = Pass(root, wrapper, tracker, inflationId, ++state.generation)
+        // A superseding host task must not erase an outstanding restoration obligation.
+        pass.withdrawn = state.current?.withdrawn == true
         state.current = pass
         trackers.getOrPut(tracker) { mutableMapOf() }[inflationId] = pass
         return pass
     }
     @Synchronized fun find(tracker: Any, inflationId: Int): Pass? = trackers[tracker]?.get(inflationId)
+    @Synchronized fun bindListener(listener: Any, pass: Pass) {
+        if (current(pass)) listeners[listener] = pass
+    }
+    @Synchronized fun findListener(listener: Any, tracker: Any, inflationId: Int): Pass? =
+        listeners[listener]?.takeIf {
+            current(it) && it.tracker.get() === tracker && it.inflationId == inflationId &&
+                find(tracker, inflationId) === it
+        }
     @Synchronized fun current(pass: Pass): Boolean = pass.root.get()?.let { roots[it]?.current === pass } == true
     @Synchronized fun pending(root: Any): Boolean = roots[root]?.current != null
     @Synchronized fun generation(root: Any): Long = roots[root]?.generation ?: 0
+    /** Called at the actual write boundary, never merely when async work is dispatched. */
+    @Synchronized fun beginWrite(pass: Pass): Boolean {
+        if (!current(pass) || pass.withdrawn) return false
+        // Register before touching a View: even partial restore failures need terminal recovery.
+        pass.withdrawn = true
+        return true
+    }
+    @Synchronized fun canRecover(pass: Pass): Boolean = pass.withdrawn && pass.root.get()?.let {
+        val state = roots[it]
+        state?.generation == pass.generation && state.current == null
+    } == true
     @Synchronized fun finish(pass: Pass): Boolean {
         val accepted = current(pass)
         pass.root.get()?.let { if (accepted) roots[it]?.current = null }
@@ -41,5 +65,5 @@ internal class CardReapplyRegistry {
         passes.forEach(::finish)
         return passes
     }
-    @Synchronized fun clear() { roots.clear(); trackers.clear() }
+    @Synchronized fun clear() { roots.clear(); trackers.clear(); listeners.clear() }
 }
