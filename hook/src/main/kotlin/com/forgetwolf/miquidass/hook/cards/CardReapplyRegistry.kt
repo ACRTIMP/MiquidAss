@@ -15,7 +15,7 @@ internal class CardReapplyRegistry {
     private data class State(var generation: Long = 0, var current: Pass? = null)
     private val roots = WeakHashMap<Any, State>()
     private val trackers = WeakHashMap<Any, MutableMap<Int, Pass>>()
-    private val listeners = WeakHashMap<Any, Pass>()
+    private val listeners = WeakHashMap<Any, Pass?>()
 
     @Synchronized fun begin(root: Any, wrapper: Any, tracker: Any, inflationId: Int): Pass {
         val state = roots.getOrPut(root) { State() }
@@ -27,14 +27,20 @@ internal class CardReapplyRegistry {
         return pass
     }
     @Synchronized fun find(tracker: Any, inflationId: Int): Pass? = trackers[tracker]?.get(inflationId)
-    @Synchronized fun bindListener(listener: Any, pass: Pass) {
-        if (current(pass)) listeners[listener] = pass
-    }
-    @Synchronized fun findListener(listener: Any, tracker: Any, inflationId: Int): Pass? =
-        listeners[listener]?.takeIf {
-            current(it) && it.tracker.get() === tracker && it.inflationId == inflationId &&
-                find(tracker, inflationId) === it
+    /** This host creates a fresh tracker per apply and dispatches each slot once.
+     * Latch the first callback lookup, including rejection; never retarget a listener.
+     * Cached bindings still require full current-operation and View identity checks.
+     */
+    @Synchronized fun resolveListener(listener: Any, isNewView: Boolean, tracker: Any,
+                                      inflationId: Int, wrapper: Any?, root: Any?): Pass? {
+        fun matches(pass: Pass) = !isNewView && wrapper != null && root != null &&
+            current(pass) && pass.tracker.get() === tracker && pass.inflationId == inflationId &&
+            find(tracker, inflationId) === pass && pass.wrapper.get() === wrapper && pass.root.get() === root
+        if (!listeners.containsKey(listener)) {
+            listeners[listener] = find(tracker, inflationId)?.takeIf(::matches)
         }
+        return listeners[listener]?.takeIf(::matches)
+    }
     @Synchronized fun current(pass: Pass): Boolean = pass.root.get()?.let { roots[it]?.current === pass } == true
     @Synchronized fun pending(root: Any): Boolean = roots[root]?.current != null
     @Synchronized fun generation(root: Any): Long = roots[root]?.generation ?: 0

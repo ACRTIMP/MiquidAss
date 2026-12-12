@@ -4,6 +4,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CardBindingTest {
+    @Test fun newViewCallbackNeverAcquiresAnOldGeometryPass() {
+        val registry = CardReapplyRegistry()
+        val root = Any(); val wrapper = Any(); val tracker = Any(); val listener = Any()
+        registry.begin(root, wrapper, tracker, 1)
+        assertNull(registry.resolveListener(listener, true, tracker, 1, wrapper, root))
+        assertNull(registry.resolveListener(listener, false, tracker, 1, wrapper, root))
+    }
+    @Test fun mismatchedWrapperCannotBindOrLaterRetargetTheListener() {
+        val registry = CardReapplyRegistry()
+        val root = Any(); val wrapper = Any(); val tracker = Any(); val listener = Any()
+        registry.begin(root, wrapper, tracker, 1)
+        assertNull(registry.resolveListener(listener, false, tracker, 1, Any(), root))
+        assertNull(registry.resolveListener(listener, false, tracker, 1, wrapper, root))
+    }
+    @Test fun mismatchedRootCannotBindOrLaterRetargetTheListener() {
+        val registry = CardReapplyRegistry()
+        val root = Any(); val wrapper = Any(); val tracker = Any(); val listener = Any()
+        registry.begin(root, wrapper, tracker, 1)
+        assertNull(registry.resolveListener(listener, false, tracker, 1, wrapper, Any()))
+        assertNull(registry.resolveListener(listener, false, tracker, 1, wrapper, root))
+    }
+    @Test fun cachedListenerStillChecksWrapperRootAndNewViewFlagOnEveryCallback() {
+        val registry = CardReapplyRegistry()
+        val root = Any(); val wrapper = Any(); val tracker = Any(); val listener = Any()
+        val pass = registry.begin(root, wrapper, tracker, 1)
+        assertSame(pass, registry.resolveListener(listener, false, tracker, 1, wrapper, root))
+        assertNull(registry.resolveListener(listener, false, tracker, 1, Any(), root))
+        assertNull(registry.resolveListener(listener, false, tracker, 1, wrapper, Any()))
+        assertNull(registry.resolveListener(listener, true, tracker, 1, wrapper, root))
+        assertSame(pass, registry.resolveListener(listener, false, tracker, 1, wrapper, root))
+    }
+    @Test fun lateFirstCallbackWithAnOldTrackerCannotLatchANewerTask() {
+        val registry = CardReapplyRegistry()
+        val root = Any(); val wrapper = Any(); val oldTask = Any(); val newTask = Any()
+        registry.begin(root, wrapper, oldTask, 1)
+        registry.begin(root, wrapper, newTask, 1)
+        assertNull(registry.resolveListener(Any(), false, oldTask, 1, wrapper, root))
+    }
     @Test fun cancellingSharedTrackerRecoversOnlySlotsWhoseWriteHadStarted() {
         val registry = CardReapplyRegistry()
         val collapsed = Any(); val expanded = Any(); val wrapper = Any(); val tracker = Any()
@@ -21,24 +59,23 @@ class CardBindingTest {
         val root = Any(); val wrapper = Any(); val tracker = Any()
         val oldListener = Any(); val newListener = Any()
         val old = registry.begin(root, wrapper, tracker, 1)
-        registry.bindListener(oldListener, old)
+        assertSame(old, registry.resolveListener(oldListener, false, tracker, 1, wrapper, root))
         val newer = registry.begin(root, wrapper, tracker, 1)
-        registry.bindListener(newListener, newer)
-        assertNull(registry.findListener(oldListener, tracker, 1))
-        assertSame(newer, registry.findListener(newListener, tracker, 1))
-        assertNull(registry.findListener(newListener, tracker, 8))
-        assertNull(registry.findListener(newListener, Any(), 1))
+        assertSame(newer, registry.resolveListener(newListener, false, tracker, 1, wrapper, root))
+        assertNull(registry.resolveListener(oldListener, false, tracker, 1, wrapper, root))
+        assertSame(newer, registry.resolveListener(newListener, false, tracker, 1, wrapper, root))
+        assertNull(registry.resolveListener(newListener, false, tracker, 8, wrapper, root))
+        assertNull(registry.resolveListener(newListener, false, Any(), 1, wrapper, root))
         assertFalse(registry.beginWrite(old))
         assertTrue(registry.beginWrite(newer))
     }
-    @Test fun unregisteredAndCancelledListenersCannotOpenAWriteWindow() {
+    @Test fun firstCallbackBindsAndCancellationInvalidatesTheCachedListener() {
         val registry = CardReapplyRegistry()
         val root = Any(); val wrapper = Any(); val tracker = Any(); val listener = Any()
         val pass = registry.begin(root, wrapper, tracker, 1)
-        assertNull(registry.findListener(listener, tracker, 1))
-        registry.bindListener(listener, pass)
+        assertSame(pass, registry.resolveListener(listener, false, tracker, 1, wrapper, root))
         registry.cancel(tracker)
-        assertNull(registry.findListener(listener, tracker, 1))
+        assertNull(registry.resolveListener(listener, false, tracker, 1, wrapper, root))
         assertFalse(pass.withdrawn)
     }
     @Test fun asyncPreparationAndCancellationKeepTheDisplayedLayoutIntact() {

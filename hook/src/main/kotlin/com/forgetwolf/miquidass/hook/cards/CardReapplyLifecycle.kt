@@ -34,25 +34,35 @@ internal class CardReapplyLifecycle(
         return pass
     }
     private fun trace(pass: CardReapplyRegistry.Pass, phase: String, accepted: Boolean? = null) {
-        val root = pass.root.get() as? View ?: return
-        diagnostics.record(root, "rebind", "phase=$phase gen=${pass.generation} " +
+        val detail = "phase=$phase gen=${pass.generation} " +
             "inflationId=${pass.inflationId} wrapperId=${pass.wrapper.get()?.let(System::identityHashCode)} " +
-            "withdrawn=${pass.withdrawn} accepted=$accepted")
+            "withdrawn=${pass.withdrawn} accepted=$accepted"
+        val root = pass.root.get() as? View
+        if (root == null) diagnostics.recordAbsent("rebind", detail)
+        else diagnostics.record(root, "rebind", detail)
     }
 
     private fun withdraw(pass: CardReapplyRegistry.Pass, source: String) {
         if (!registry.beginWrite(pass)) return
-        val root = pass.root.get() as? View ?: return
+        val root = pass.root.get() as? View ?: run {
+            trace(pass, "withdraw-$source-root-unavailable")
+            return
+        }
         trace(pass, "withdraw-$source-begin")
-        restore(root)
-        trace(pass, "withdraw-$source-done")
+        var completed = false
+        try {
+            restore(root)
+            completed = true
+        } finally {
+            trace(pass, "withdraw-$source-${if (completed) "done" else "failed"}")
+        }
     }
 
     private fun recover(pass: CardReapplyRegistry.Pass, source: String) {
         if (!registry.canRecover(pass)) return
-        val owner = pass.wrapper.get() ?: return
-        val root = pass.root.get() as? View ?: return
-        if (ready[owner]?.get() !== root) return
+        val owner = pass.wrapper.get() ?: run { trace(pass, "$source-owner-unavailable"); return }
+        val root = pass.root.get() as? View ?: run { trace(pass, "$source-root-unavailable"); return }
+        if (ready[owner]?.get() !== root) { trace(pass, "$source-owner-mismatch"); return }
         apply(owner, source)
         trace(pass, source)
     }
@@ -82,23 +92,11 @@ internal class CardReapplyLifecycle(
         val inflated = listener.getDeclaredMethod("onViewInflated", View::class.java)
         val applied = listener.getDeclaredMethod("onViewApplied", View::class.java)
         val error = listener.getDeclaredMethod("onError", Exception::class.java)
-        val listenerConstructor = listener.getDeclaredConstructor()
         fun listenerPass(owner: Any): CardReapplyRegistry.Pass? {
-            if (access.field(owner, "\$isNewView") != false) return null
-            return registry.findListener(owner, access.field(owner, "\$runningInflations"),
-                (access.field(owner, "\$inflationId") as Number).toInt())?.takeIf {
-                registry.current(it) && it.wrapper.get() === access.nullableField(owner, "\$existingWrapper") &&
-                    it.root.get() === access.nullableField(owner, "\$existingView")
-            }
-        }
-
-        // The inspected binder creates this listener inline, before assigning its fields.
-        // Bind its identity to the captured dispatch, not a future lookup of the latest slot.
-        after(listenerConstructor, "host-listener-identity") { chain, result ->
-            binderFrames.get()?.lastOrNull()?.let { pass ->
-                registry.bindListener(requireNotNull(chain.thisObject), pass)
-            }
-            result
+            return registry.resolveListener(owner, access.field(owner, "\$isNewView") as Boolean,
+                access.field(owner, "\$runningInflations"),
+                (access.field(owner, "\$inflationId") as Number).toInt(),
+                access.nullableField(owner, "\$existingWrapper"), access.nullableField(owner, "\$existingView"))
         }
 
         observe(binder, "host-reapply") { chain, phase ->

@@ -1,12 +1,15 @@
 package com.forgetwolf.miquidass.hook.cards
 
 import android.view.View
+import android.util.Log
 import com.forgetwolf.miquidass.hook.diagnostics.AdaptationDiagnostics
+import com.forgetwolf.miquidass.hook.diagnostics.DiagnosticRecorder
 import java.util.WeakHashMap
 
 /** Independent finite budgets: startup decisions cannot consume rebind/failure evidence. */
 internal class CardDiagnostics {
     private val history = CardDiagnosticHistory()
+    private val absentRoots = DiagnosticRecorder(16) { Log.i("MiquidAssCard", "[H3CARD] bucket=lifecycle $it") }
     private val traces = CardDiagnosticBucket.entries.associateWith {
         AdaptationDiagnostics("MiquidAssCard", "H3CARD", it.limit, it.name.lowercase())
     }
@@ -14,6 +17,12 @@ internal class CardDiagnostics {
     @Synchronized fun record(root: View, event: String, detail: String) {
         val bucket = CardDiagnosticRules.bucket(event, detail)
         if (history.changed(root, event, detail)) traces.getValue(bucket).record(root, event, detail, null)
+    }
+    /** A collected weak root cannot be used as the normal diagnostic owner. */
+    @Synchronized fun recordAbsent(event: String, detail: String) {
+        try { absentRoots.record(event, "root=unavailable $detail") }
+        catch (_: Exception) { /* Diagnostics must not mask a restoration error. */ }
+        catch (_: LinkageError) { }
     }
 }
 
