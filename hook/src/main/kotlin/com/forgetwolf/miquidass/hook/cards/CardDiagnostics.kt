@@ -25,14 +25,14 @@ internal enum class CardDiagnosticBucket(val limit: Int) {
 internal object CardDiagnosticRules {
     fun bucket(event: String, detail: String): CardDiagnosticBucket = when {
         event == "fallback" -> CardDiagnosticBucket.FAILURE
-        event == "group-input" || event == "group-boundary" -> CardDiagnosticBucket.GROUP
+        event == "group-input" || event == "group-boundary" || event == "group-summary" -> CardDiagnosticBucket.GROUP
         event == "bound" || event == "rebind" || event == "rebind-unmatched" -> CardDiagnosticBucket.LIFECYCLE
         event == "decision" && detail.split(' ').contains("outcome=skip") -> CardDiagnosticBucket.SKIP
         else -> CardDiagnosticBucket.DECISION
     }
 
     fun key(event: String, detail: String): String {
-        if (event != "decision" && event != "geometry" && event != "group-input") return detail
+        if (event != "decision" && event != "geometry" && event != "group-input" && event != "group-summary") return detail
         // Keep role, outcome, reason, line inputs and restoration result. A different entry
         // or bind generation alone does not make the same layout decision new evidence.
         return detail.split(' ').filterNot { it.startsWith("source=") || it.startsWith("gen=") }.joinToString(" ")

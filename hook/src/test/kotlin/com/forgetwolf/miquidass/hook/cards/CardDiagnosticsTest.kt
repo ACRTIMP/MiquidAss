@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CardDiagnosticsTest {
+    @Test fun summaryRecoveryAndChangedParentRemainVisibleWithoutEntryNoise() {
+        assertEquals(CardDiagnosticBucket.GROUP, CardDiagnosticRules.bucket("group-summary", "outcome=adapted"))
+        val history = CardDiagnosticHistory()
+        val root = Any()
+        val first = "source=replace outcome=adapted slot=private group=10 start=167 target=167"
+        assertTrue(history.changed(root, "group-summary", first))
+        assertFalse(history.changed(root, "group-summary", first.replace("source=replace", "source=membership")))
+        assertTrue(history.changed(root, "group-summary", "outcome=restored start=231"))
+        assertTrue(history.changed(root, "group-summary", first))
+        assertTrue(history.changed(root, "group-summary", first.replace("group=10", "group=11")))
+    }
+
     @Test fun groupInputsHaveAnIndependentBudgetAndOnlyInputChangesBreakDeduplication() {
         assertEquals(CardDiagnosticBucket.GROUP, CardDiagnosticRules.bucket("group-input", "outcome=adapted"))
         val history = CardDiagnosticHistory()

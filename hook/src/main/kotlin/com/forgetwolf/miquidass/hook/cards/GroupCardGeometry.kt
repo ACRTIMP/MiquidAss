@@ -9,7 +9,9 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /** Optional, atomic ordinary-group capability. Never replaces group measurement or child state. */
-internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAccess) {
+internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAccess,
+                                 private val diagnostics: CardDiagnostics,
+                                 private val isNativeStyle: () -> Boolean) {
     private val type = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationChildrenContainer")
     private val init = type.getDeclaredMethod("initDimens\$3")
     private val minimized = type.getDeclaredMethod("setIsMinimized", Boolean::class.javaPrimitiveType!!)
@@ -20,6 +22,8 @@ internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAc
     private val views = CardViewState(access)
     private val active = WeakHashMap<View, WeakReference<View>>()
     private val headerOwners = WeakHashMap<View, WeakReference<View>>()
+    private val contentStarts = WeakHashMap<View, Int>()
+    private val summaries = GroupSummaryGeometry(loader, access, diagnostics, ::contentStart)
     var installed = false
         private set
 
@@ -29,7 +33,7 @@ internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAc
             require(type.getDeclaredField(name).type == Int::class.javaPrimitiveType) { "invalid-group-field:$name" }
         }
         require(type.getDeclaredField("mHeaderVisibleAmount").type == Float::class.javaPrimitiveType)
-        for (name in listOf("mGroupHeader", "mContainingNotification", "mIsMinimized", "mBundleHeaderView", "mInjector"))
+        for (name in listOf("mGroupHeader", "mContainingNotification", "mIsMinimized", "mBundleHeaderView", "mInjector", "mAttachedChildren"))
             type.getDeclaredField(name)
         val injector = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationChildrenContainerInjectorImpl")
         injector.getDeclaredMethod("getNotificationAdditionalExpandedHeaderMargin")
@@ -39,6 +43,15 @@ internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAc
                     val icons: List<View>, val target: GroupHeaderInputs, val amount: Float)
 
     fun applied(root: View) = active[root]?.get() != null
+
+    private fun contentStart(container: View): Int? {
+        if (!installed || !isNativeStyle()) return null
+        val header = headerOwners[container]?.get() ?: return null
+        if (active[header]?.get() !== container || access.nullableField(container, "mGroupHeader") !== header ||
+            access.field(container, "mIsMinimized") == true || access.nullableField(container, "mBundleHeaderView") != null)
+            return null
+        return contentStarts[container]
+    }
 
     fun unsupportedReason(root: View, row: Any): String? {
         if (!installed) return "group-capability-unavailable"
@@ -132,6 +145,9 @@ internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAc
         p.root.androidView("alternate_expand_target")?.let { view ->
             views.params(view) { it.size(width = d.contentStart) }
         }
+        // The header and standard summaries consume exactly this same configured start.
+        contentStarts[p.container] = d.contentStart
+        summaries.syncGroup(p.container)
         if (changed) p.container.requestLayout()
     }
 
@@ -143,19 +159,22 @@ internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAc
 
     fun restore(root: View) {
         val container = active[root]?.get()
+        if (container != null && headerOwners[container]?.get() === root) summaries.restoreGroup(container)
         views.restore(root)
         if (container != null && headerOwners[container]?.get() === root) {
             inputs.restore(container)
             // Refresh derived translation from today's amount, never replay an old position.
             refresh.invoke(container, amount(container))
             container.requestLayout()
+            contentStarts.remove(container)
             headerOwners.remove(container)
         }
         active.remove(root)
     }
 
     fun install(installation: BaseHook.Installation, release: (View, String) -> Unit, reapply: (Any, String) -> Unit) {
-        listOf(init to "dimensions", minimized to "minimized", bundle to "bundle").forEach { (method, entry) ->
+        summaries.install(installation)
+        listOf(init to "dimensions", bundle to "bundle").forEach { (method, entry) ->
             installation.observe(method, "group-$entry") { chain, phase ->
                 val container = requireNotNull(chain.thisObject)
                 if (phase == "before") {
@@ -163,8 +182,36 @@ internal class GroupCardGeometry(loader: ClassLoader, private val access: HostAc
                 } else if (phase == "after") reapply(container, "group-$entry")
             }
         }
+        // Same-value setters still execute the host, but cannot dismantle/rebuild our inputs.
+        installation.scopedAfter(minimized, "group-minimized", { chain ->
+            val container = requireNotNull(chain.thisObject)
+            val current = access.field(container, "mIsMinimized") as Boolean
+            val requested = chain.getArg(0) as Boolean
+            val changed = GroupBoundaryRules.minimizedChanged(current, requested)
+            val header = access.nullableField(container, "mGroupHeader") as? View
+            if (changed) header?.let {
+                diagnostics.record(it, "group-boundary", "entry=minimized phase=before current=$current requested=$requested changed=true outcome=release")
+                release(it, "minimized")
+            }
+            else header?.let { diagnostics.record(it, "group-boundary",
+                "entry=minimized current=$current requested=$requested changed=false outcome=host") }
+            changed
+        }, { chain, changed, result ->
+            if (changed == true) reapply(requireNotNull(chain.thisObject), "group-minimized")
+            result
+        }, { _, _, _ -> })
     }
 
     fun markInstalled(value: Boolean) { installed = value }
-    fun clear() { active.keys.toList().forEach(::restore) }
+    fun clear() {
+        var failure: Throwable? = null
+        for (root in active.keys.toList()) try { restore(root) }
+        catch (error: Exception) { if (failure == null) failure = error }
+        catch (error: LinkageError) { if (failure == null) failure = error }
+        try { summaries.clear() }
+        catch (error: Exception) { if (failure == null) failure = error }
+        catch (error: LinkageError) { if (failure == null) failure = error }
+        // Failed restorations retain their records; no finally { maps.clear() }.
+        failure?.let { throw it }
+    }
 }

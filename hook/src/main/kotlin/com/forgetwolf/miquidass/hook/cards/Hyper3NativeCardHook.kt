@@ -43,7 +43,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             "mHighlightPillColor", "mHighlightTextColor").forEach { button.getDeclaredField(it) }
         lateinit var lifecycle: CardReapplyLifecycle
         var budget: CardContractedBudget? = null
-        val groups = try { GroupCardGeometry(loader, access) }
+        val groups = try { GroupCardGeometry(loader, access, diagnostics) { google.invoke(null) == true } }
         catch (error: Exception) { engine.failure("native-cards.group-contract", error); null }
         catch (error: LinkageError) { engine.failure("native-cards.group-contract-link", error); null }
         fun exitGeometry(root: View) {
