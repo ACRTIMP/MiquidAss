@@ -12,8 +12,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 45
-        versionName = "0.1.0-alpha16-native-card-rebind-fix2"
+        versionCode = 46
+        versionName = "0.1.0-alpha16-content-coordinate-fix1"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.

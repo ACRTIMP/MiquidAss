@@ -22,6 +22,12 @@ internal class H4PositionConsumerAdapter(
     }
     private val paddingReports = AtomicInteger()
     private var screenReports = 0
+    private var contentReports = 0
+    @Synchronized private fun contentReport(message: String) {
+        if (!diagnosticsEnabled || contentReports >= 64) return
+        contentReports++
+        engine.log("anchor.h4 content $message")
+    }
     @Synchronized private fun screenReport(message: String) {
         if (!diagnosticsEnabled) return
         if (screenReports >= 32) return
@@ -60,7 +66,7 @@ internal class H4PositionConsumerAdapter(
         }
 
         fun position(vm: Any, refactor: Any, kind: H4PositionPolicy.Consumer, preserve: Boolean,
-                     animationOwner: Boolean = false): H4PositionPolicy.Position? {
+                     animationOwner: Boolean = false, contentTarget: Float? = null): H4PositionPolicy.Position? {
             val trace = scope.observation?.takeIf { it.screen == true }
             trace?.put("positionEntered", true)
             trace?.stage = "selection"
@@ -115,7 +121,9 @@ internal class H4PositionConsumerAdapter(
                 (access.call(owner.stack, "getChildrenToRemoveAnimated") as Collection<*>).isEmpty() &&
                     (access.call(refactor, "getChildrenToAddAnimated") as Collection<*>).isEmpty() else false
             trace?.stage = "decide"
-            val result = H4PositionPolicy.decide(kind, top, own, range, membersStable, busy) ?: run {
+            val coordinateOnly = kind == H4PositionPolicy.Consumer.CONTENT && !animationOwner && busy && contentTarget != null
+            val result = (if (coordinateOnly) H4PositionPolicy.busyContent(top, requireNotNull(contentTarget))
+                else H4PositionPolicy.decide(kind, top, own, range, membersStable, busy)) ?: run {
                 trace?.reject(if (busy) "busy" else if (top < 0 || range < 0) "position-values" else "arithmetic")
                 return null
             }
@@ -124,6 +132,14 @@ internal class H4PositionConsumerAdapter(
             trace?.stage = "recheck.own"
             if ((access.call(owner.stack, "getOwnScrollY") as Number).toInt() != own) {
                 trace?.reject("recheck.own"); return null
+            }
+            if (kind == H4PositionPolicy.Consumer.CONTENT && !animationOwner &&
+                (coordinateOnly || (membersStable && result.desiredOwn != own))) {
+                contentReport("decision=${if (coordinateOnly) "coordinate-only" else "browse-clamped"} " +
+                    "vm=${System.identityHashCode(vm)} stack=${System.identityHashCode(owner.stack)} " +
+                    "input=$contentTarget origin=${result.origin} target=${result.target} " +
+                    "own=$own desired=${result.desiredOwn} range=$range " +
+                    "dragging=$dragging flinging=$flinging bottomOS=$bottom fraction=$fraction bypass=$bypass")
             }
             trace?.probe { trace.put("paddingAfter", (access.call(owner.stack, "getTopPadding") as Number).toInt()) }
             trace?.stage = "position.report"
@@ -242,7 +258,8 @@ internal class H4PositionConsumerAdapter(
                     listOf("normalNotifCount", "focusNotifCount").all { access.field(old, it) == access.field(fresh, it) }
                 } else false
                 val decision = if (fullAod || H4PositionPolicy.validTarget(originalTarget))
-                    position(vm, refactor, H4PositionPolicy.Consumer.CONTENT, preserve = countsStable, animationOwner = fullAod) else null
+                    position(vm, refactor, H4PositionPolicy.Consumer.CONTENT, preserve = countsStable,
+                        animationOwner = fullAod, contentTarget = if (fullAod) null else originalTarget) else null
                 val arguments = if (decision != null && !fullAod) arrayOf<Any?>(pairWithTarget(input, decision.target)) else null
                 if (decision != null) scope.select(H4ConsumerScope.Frame(vm, refactor, decision, fullAod))
                 ArgumentScope(arguments, Unit)

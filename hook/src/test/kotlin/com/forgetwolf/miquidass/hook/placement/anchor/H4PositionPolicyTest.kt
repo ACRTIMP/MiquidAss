@@ -60,14 +60,57 @@ class H4PositionPolicyTest {
         }
     }
 
-    @Test fun contentKeepsLegalBrowseButDoesNotPreserveIdleStaleOffsets() {
+    @Test fun sameMemberContentKeepsBrowseAndClampsAfterRangeShrinks() {
         for (own in listOf(0, 120, 500)) {
             val p = H4PositionPolicy.decide(H4PositionPolicy.Consumer.CONTENT, 300, own, 500, true, false)!!
             assertEquals(own, direct(p))
         }
-        for (own in listOf(-80, 501)) {
-            val p = H4PositionPolicy.decide(H4PositionPolicy.Consumer.CONTENT, 300, own, 500, true, false)!!
-            assertEquals(0, direct(p))
+        assertEquals(0, direct(H4PositionPolicy.decide(H4PositionPolicy.Consumer.CONTENT, 300, -80, 500, true, false)!!))
+        assertEquals(500, direct(H4PositionPolicy.decide(H4PositionPolicy.Consumer.CONTENT, 300, 501, 500, true, false)!!))
+        assertEquals(0, direct(H4PositionPolicy.decide(H4PositionPolicy.Consumer.CONTENT, 300, 501, 500, false, false)!!))
+    }
+
+    @Test fun busyContentPairsOriginWithoutReplacingTheHostTarget() {
+        // A bottom-origin fallback would turn this into an unrelated large scroll.
+        for (top in listOf(251, 413, 902)) {
+            for (own in listOf(-80, 0, 127, 1000)) {
+                val target = top.toFloat() - own
+                val p = H4PositionPolicy.busyContent(top, target)!!
+                assertEquals(target, p.target, 0f)
+                assertEquals(own, direct(p))
+            }
+        }
+    }
+
+    @Test fun busyPairingDoesNotDisableGestureGatesForOtherProtocols() {
+        for (kind in H4PositionPolicy.Consumer.entries) {
+            val busy = H4PositionPolicy.blocked(kind, false, false, true, false, false)
+            assertTrue(busy)
+            assertNull(H4PositionPolicy.decide(kind, 413, 127, 500, true, busy))
+        }
+        // Only the ordinary CONTENT adapter explicitly selects coordinate-only pairing.
+        val paired = H4PositionPolicy.busyContent(413, 286f)!!
+        assertEquals(127, direct(paired))
+    }
+
+    @Test fun busyContentKeepsFractionalHostTargetAndRejectsInvalidArithmetic() {
+        val p = H4PositionPolicy.busyContent(413, 285.75f)!!
+        assertEquals(285.75f, p.target, 0f)
+        assertEquals(127, direct(p))
+        for (invalid in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.MAX_VALUE))
+            assertNull(H4PositionPolicy.busyContent(413, invalid))
+        assertNull(H4PositionPolicy.busyContent(-1, 0f))
+        assertNull(H4PositionPolicy.busyContent(Int.MAX_VALUE, -1f))
+    }
+
+    @Test fun shrinkingContentRetainsTheNearestLegalEdgeIncludingEmptyRange() {
+        for (range in listOf(0, 17, 99, 350)) {
+            val p = H4PositionPolicy.decide(H4PositionPolicy.Consumer.CONTENT, 413, 400, range, true, false)!!
+            assertEquals(range, direct(p))
+        }
+        for (kind in listOf(H4PositionPolicy.Consumer.SCREEN, H4PositionPolicy.Consumer.DIRECT)) {
+            val p = H4PositionPolicy.decide(kind, 413, 400, 350, true, false)!!
+            assertEquals(0, if (kind == H4PositionPolicy.Consumer.SCREEN) screen(p, 400) else direct(p))
         }
     }
 

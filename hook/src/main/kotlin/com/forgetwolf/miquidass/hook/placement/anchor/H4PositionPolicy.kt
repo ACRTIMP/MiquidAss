@@ -22,15 +22,26 @@ internal object H4PositionPolicy {
     fun decide(consumer: Consumer, top: Int, own: Int, range: Int,
                preserveBrowse: Boolean, busy: Boolean): Position? {
         if (busy || top < 0 || range < 0) return null
-        // Only content updates can retain an ordinary, legal browse position.
-        // Out-of-range idle values are not proof of a drag/unlock (busy is checked separately).
-        val desired = if (consumer == Consumer.CONTENT && preserveBrowse && own in 0..range) own else 0
+        // A same-member height change can shrink the range. Clamp to its new edge,
+        // rather than treating an otherwise valid browse position as a request to reset.
+        val desired = if (consumer == Consumer.CONTENT && preserveBrowse) own.coerceIn(0, range) else 0
         val target = (top.toLong() - desired).toFloat()
         if (!target.isFinite() || target == Float.MAX_VALUE) return null
         val direct = (top.toFloat() - target).toInt()
         val screen = own.toLong() + ((top.toFloat() - own.toFloat()) - target).toInt().toLong()
         if (direct != desired || (consumer == Consumer.SCREEN && screen != desired.toLong())) return null
         return Position(top, target, desired)
+    }
+
+    /** Busy CONTENT still consumes origin-target. Keep the host target decision,
+     * but do not revert just its origin to the bottom-anchored coordinate system.
+     * This neither clamps gesture offsets nor chooses a new animation endpoint. */
+    fun busyContent(top: Int, hostTarget: Float): Position? {
+        if (top < 0 || !validTarget(hostTarget)) return null
+        val delta = top.toFloat() - hostTarget
+        if (!delta.isFinite() || delta.toDouble() < Int.MIN_VALUE.toDouble() ||
+            delta.toDouble() > Int.MAX_VALUE.toDouble()) return null
+        return Position(top, hostTarget, delta.toInt())
     }
 
     fun validTarget(value: Float) = value.isFinite() && value != Float.MAX_VALUE
