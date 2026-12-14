@@ -37,8 +37,6 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         val google = loader.loadClass("com.miui.systemui.notification.NotificationSettingsHelper")
             .getDeclaredMethod("showGoogleStyle")
         val button = loader.loadClass("com.android.internal.widget.NotificationExpandButton")
-        val miuiAction = loader.loadClass("com.miui.systemui.notification.MiuiNotificationCompat")
-            .getDeclaredMethod("getMiuiAction", Notification::class.java)
         listOf("mPillDrawable", "mExpanded", "mNumber", "mDefaultPillColor", "mDefaultTextColor",
             "mHighlightPillColor", "mHighlightTextColor").forEach { button.getDeclaredField(it) }
         lateinit var lifecycle: CardReapplyLifecycle
@@ -90,7 +88,9 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             val notification = access.call(sbn, "getNotification") as Notification
             if (CardClassification.stickyAndNotDemoted(notification.flags,
                     access.field(entry, "mIsDemoted") as Boolean)) return "sticky"
-            if (miuiAction.invoke(null, notification) != null) return "miui-functional-action"
+            // miui.showAction describes an action, not the rendered template. Standard
+            // native slots may carry it too; each adapter still checks its actual wrapper,
+            // role and view-tree contract before writing any geometry or button internals.
             // Ongoing functional controls (e.g. hotspot) retain their system card internals.
             return if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty())
                 "ongoing-control" else null

@@ -28,6 +28,15 @@ class CardRoleTest {
         assertFalse(CardButtonScope.supports(CardRole.MINIMIZED_HEADER, "NotificationHeaderViewWrapper", header, null))
     }
 
+    @Test fun customTemplatesNeverGainStandardGeometryOrButtonPermission() {
+        val wrappers = listOf("NotificationCustomViewWrapper", "NotificationDecoratedCustomViewWrapper",
+            "MiuiNotificationCustomViewWrapper", "MiuiNotificationDecoratedCustomViewWrapper")
+        for (wrapper in wrappers) for (role in CardRole.entries) for (tag in listOf("base", "bigText", "headsUp", null)) {
+            assertNull(template(role, wrapper, "android.widget.FrameLayout", tag))
+            assertFalse(CardButtonScope.supports(role, wrapper, "android.widget.FrameLayout", tag))
+        }
+    }
+
     @Test fun hunButtonsMatchTheirExactRootsWithoutNormalBodyPermission() {
         val pairs = listOf(
             Triple("NotificationTemplateViewWrapper", "android.widget.FrameLayout", "headsUp"),
