@@ -42,10 +42,12 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         lateinit var lifecycle: CardReapplyLifecycle
         var budget: CardContractedBudget? = null
         var endGeometry: HeaderlessEndGeometry? = null
+        var actionGeometry: CardActionGeometry? = null
         val groups = try { GroupCardGeometry(loader, access, diagnostics) { google.invoke(null) == true } }
         catch (error: Exception) { engine.failure("native-cards.group-contract", error); null }
         catch (error: LinkageError) { engine.failure("native-cards.group-contract-link", error); null }
         fun exitGeometry(root: View) {
+            actionGeometry?.withdraw(root)
             endGeometry?.withdraw(root)
             geometryDiagnostics.cancel(root)
             appliedTemplates.remove(root)
@@ -190,6 +192,9 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                             icons.apply(it, dimensions)
                         }
                         appliedTemplates[root] = template
+                        if (currentRole == CardRole.PRIVATE_EXPANDED && template.hiddenHeader)
+                            actionGeometry?.register(root, template)
+                        else actionGeometry?.withdraw(root)
                         if (template == CardTemplate.HEADERLESS) requireNotNull(budget).publish(root, host)
                         else budget?.withdraw(root)?.let { budget?.refresh(it) }
                         bodyApplied = true
@@ -259,6 +264,17 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             engine.transaction("legacy.native-cards.end") { candidate.install(this) }
                 .also { candidate.markInstalled(it != null) }
         }
+        actionGeometry = try {
+            CardActionGeometry(loader, engine, diagnostics) { root ->
+                appliedTemplates[root]?.hiddenHeader == true && role(root) == CardRole.PRIVATE_EXPANDED &&
+                    !updates.active(root) && !lifecycle.pending(root) && checkedReason(root) == null
+            }
+        } catch (error: Exception) { engine.failure("native-cards.action-contract", error); null }
+        catch (error: LinkageError) { engine.failure("native-cards.action-contract-link", error); null }
+        val actionHandles = actionGeometry?.let { candidate ->
+            engine.transaction("legacy.native-cards.actions") { candidate.install(this) }
+                .also { candidate.markInstalled(it != null) }
+        }
         val groupHandles = groups?.let { candidate ->
             engine.transaction("legacy.native-cards.group") {
                 candidate.install(this, { root, entry ->
@@ -306,6 +322,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                     val owner = requireNotNull(chain.thisObject)
                     val root = access.field(owner, "mView") as View
                     if (phase == "before") {
+                        actionGeometry?.withdraw(root)
                         endGeometry?.beforeHostWrite(root)
                         updates.enter(root)
                     }
@@ -375,6 +392,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         }
         if (handles == null) {
             try { clear() } finally {
+                actionGeometry?.clear(); actionHandles?.close(); actionGeometry?.markInstalled(false)
                 endHandles?.close(); endGeometry?.markInstalled(false)
                 groupHandles?.close(); groups?.markInstalled(false)
                 budgetHandles?.close(); budget?.markInstalled(false)
@@ -389,6 +407,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             try { builderHandles?.close() } finally {
                 try { handles.close() } finally {
                     try { clear() } finally {
+                        actionGeometry?.clear(); actionHandles?.close(); actionGeometry?.markInstalled(false)
                         endHandles?.close(); endGeometry?.markInstalled(false)
                         groupHandles?.close(); groups?.markInstalled(false)
                         budgetHandles?.close(); budget?.markInstalled(false)
