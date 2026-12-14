@@ -93,9 +93,18 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             // miui.showAction describes an action, not the rendered template. Standard
             // native slots may carry it too; each adapter still checks its actual wrapper,
             // role and view-tree contract before writing any geometry or button internals.
-            // Ongoing functional controls (e.g. hotspot) retain their system card internals.
-            return if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty())
-                "ongoing-control" else null
+            // Standard ongoing cards (e.g. native hotspot) still pass each adapter's tree
+            // preflight. Unknown/Conversation/HUN functional controls retain the old exclusion.
+            if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty()) {
+                val wrapperOwner = owners[root] ?: return "missing-wrapper"
+                val currentRole = roleResolver.resolve(owner, root)
+                val standard = access.field(owner, "mIsMinimized") != true &&
+                    root.androidView("progress")?.visibility != View.VISIBLE &&
+                    CardTemplate.resolve(wrapperOwner.javaClass.simpleName, root.javaClass.name,
+                        root.tag as? String, currentRole) != null
+                if (CardClassification.keepOngoingControl(notification.flags, true, standard)) return "ongoing-control"
+            }
+            return null
         }
         fun checkedReason(root: View, body: Boolean = true): String? = try {
             skipReason(root, body)
