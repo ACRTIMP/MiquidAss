@@ -10,3 +10,5 @@ internal object CardClassification {
     fun keepOngoingControl(flags: Int, hasActions: Boolean, standardTemplate: Boolean): Boolean =
         flags and ONGOING_FLAG != 0 && hasActions && !standardTemplate
 }
+
+internal fun java.lang.ref.WeakReference<*>?.wrapperName(): String? = this?.get()?.javaClass?.simpleName

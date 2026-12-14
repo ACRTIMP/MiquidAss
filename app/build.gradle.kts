@@ -12,8 +12,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 49
-        versionName = "0.1.0-alpha16-native-action-alignment-fix1"
+        versionCode = 50
+        versionName = "0.1.0-alpha16-native-action-alignment-fix2"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.

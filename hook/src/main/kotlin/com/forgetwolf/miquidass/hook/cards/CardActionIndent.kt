@@ -17,3 +17,13 @@ internal object CardActionIndent {
 internal data class CardActionIndentWrite(val host: Int, val applied: Int) {
     fun restore(current: Int): Int = if (current == applied) host else current
 }
+
+internal object CardActionParent {
+    fun matches(template: CardTemplate, root: Any, outer: Any, outerParent: Any?,
+                namedOuter: Any?, columnFrameParent: Any?): Boolean =
+        outerParent === root && when (template) {
+            CardTemplate.EXPANDED -> outer === columnFrameParent
+            CardTemplate.BIG_TEXT, CardTemplate.BIG_PICTURE -> outer === namedOuter
+            else -> false
+        }
+}

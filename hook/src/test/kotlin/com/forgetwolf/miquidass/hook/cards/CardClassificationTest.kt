@@ -32,4 +32,15 @@ class CardClassificationTest {
             assertEquals(hostResult, CardClassification.stickyAndNotDemoted(flags, demoted))
         }
     }
+
+    @Test fun ongoingTemplateUsesLiveWrapperClass() {
+        class NotificationBigTextTemplateViewWrapper
+        val wrapper = NotificationBigTextTemplateViewWrapper()
+        val reference = java.lang.ref.WeakReference<Any>(wrapper)
+        val name = requireNotNull(reference.wrapperName())
+        check(CardTemplate.resolve(name, "android.widget.FrameLayout", "bigText",
+            CardRole.PRIVATE_EXPANDED) == CardTemplate.BIG_TEXT)
+        reference.clear()
+        check(reference.wrapperName() == null)
+    }
 }

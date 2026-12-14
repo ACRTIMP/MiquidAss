@@ -31,4 +31,17 @@ class CardActionIndentTest {
         assertEquals(80, CardActionIndentWrite(182, 117).restore(80))
         assertEquals(90, CardActionIndentWrite(90, 65).restore(65))
     }
+
+    @Test fun actionsShareTheTemplateOuter() {
+        val root = Any()
+        val outer = Any()
+        for (template in listOf(CardTemplate.BIG_TEXT, CardTemplate.BIG_PICTURE)) {
+            assertTrue(CardActionParent.matches(template, root, outer, root, outer, null))
+            assertFalse(CardActionParent.matches(template, root, outer, root, Any(), null))
+            assertFalse(CardActionParent.matches(template, root, outer, Any(), outer, null))
+        }
+        assertTrue(CardActionParent.matches(CardTemplate.EXPANDED, root, outer, root, null, outer))
+        assertFalse(CardActionParent.matches(CardTemplate.EXPANDED, root, outer, root, outer, null))
+        assertFalse(CardActionParent.matches(CardTemplate.HEADERLESS, root, outer, root, outer, outer))
+    }
 }

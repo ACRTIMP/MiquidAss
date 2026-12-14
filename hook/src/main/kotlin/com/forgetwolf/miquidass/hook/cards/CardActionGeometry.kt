@@ -42,21 +42,29 @@ internal class CardActionGeometry(
 
     fun markInstalled(value: Boolean) { installed = value }
 
-    fun register(root: View, template: CardTemplate) {
+    fun register(plan: H3CardLayoutAdapter.Plan) {
+        val root = plan.root
         withdraw(root)
         if (!installed) return
-        val body = root.androidView(if (template == CardTemplate.BIG_TEXT) "big_text" else "text") ?: return
+        fun skip(reason: String) = diagnostics.record(root, "action-register", "outcome=skip reason=$reason")
+        val body = plan.text ?: return skip("missing-body")
         val list = root.androidView("actions") as? LinearLayout ?: return
-        if (!type.isInstance(list)) return
-        val carrier = list.parent as? LinearLayout ?: return
-        val container = root.androidView("actions_container") as? FrameLayout ?: return
-        if (carrier.parent !== container || container.parent !== root ||
-            carrier.orientation != LinearLayout.HORIZONTAL || carrier.getChildAt(0) !== list) return
-        val lp = list.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (!type.isInstance(list)) return skip("action-type")
+        val carrier = list.parent as? LinearLayout ?: return skip("carrier")
+        val container = root.androidView("actions_container") as? FrameLayout ?: return skip("container")
+        val outer = container.parent as? LinearLayout ?: return skip("outer")
+        // Base wraps its column in a FrameLayout. BigText and BigPicture use the named outer directly.
+        val frame = plan.column?.parent as? FrameLayout
+        if (!CardActionParent.matches(plan.template, root, outer, outer.parent, plan.outer, frame?.parent) ||
+            outer.orientation != LinearLayout.VERTICAL || carrier.parent !== container ||
+            carrier.orientation != LinearLayout.HORIZONTAL || carrier.getChildAt(0) !== list) return skip("action-tree")
+        val lp = list.layoutParams as? LinearLayout.LayoutParams ?: return skip("list-lp")
         if (lp.width != 0 || lp.weight != 1f || carrier.layoutParams.width != ViewGroup.LayoutParams.MATCH_PARENT ||
-            container.layoutParams.width != ViewGroup.LayoutParams.MATCH_PARENT) return
+            container.layoutParams.width != ViewGroup.LayoutParams.MATCH_PARENT) return skip("action-width")
         val resource = root.resources.getIdentifier("notification_2025_actions_margin_start", "dimen", "android")
-        if (resource != 0) entries[list] = Entry(root, body, resource)
+        if (resource == 0) return skip("indent-resource")
+        entries[list] = Entry(root, body, resource)
+        diagnostics.record(root, "action-register", "outcome=registered template=${plan.template}")
     }
 
     private fun restore(list: View, entry: Entry) {

@@ -96,11 +96,11 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             // Standard ongoing cards (e.g. native hotspot) still pass each adapter's tree
             // preflight. Unknown/Conversation/HUN functional controls retain the old exclusion.
             if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty()) {
-                val wrapperOwner = owners[root] ?: return "missing-wrapper"
+                val wrapperName = owners[root].wrapperName() ?: return "missing-wrapper"
                 val currentRole = roleResolver.resolve(owner, root)
                 val standard = access.field(owner, "mIsMinimized") != true &&
                     root.androidView("progress")?.visibility != View.VISIBLE &&
-                    CardTemplate.resolve(wrapperOwner.javaClass.simpleName, root.javaClass.name,
+                    CardTemplate.resolve(wrapperName, root.javaClass.name,
                         root.tag as? String, currentRole) != null
                 if (CardClassification.keepOngoingControl(notification.flags, true, standard)) return "ongoing-control"
             }
@@ -119,8 +119,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             ?: CardRole.UNKNOWN
         fun buttonEligible(root: View): Boolean {
             if (checkedReason(root, false) != null) return false
-            val owner = owners[root]?.get() ?: return false
-            return CardButtonScope.supports(role(root), owner.javaClass.simpleName, root.javaClass.name, root.tag as? String)
+            val wrapperName = owners[root].wrapperName() ?: return false
+            return CardButtonScope.supports(role(root), wrapperName, root.javaClass.name, root.tag as? String)
         }
         fun iconEligible(root: View) = (appliedTemplates.containsKey(root) || groups?.applied(root) == true) &&
             checkedReason(root) == null
@@ -202,7 +202,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         }
                         appliedTemplates[root] = template
                         if (currentRole == CardRole.PRIVATE_EXPANDED && template.hiddenHeader)
-                            actionGeometry?.register(root, template)
+                            actionGeometry?.register(layoutPlan)
                         else actionGeometry?.withdraw(root)
                         if (template == CardTemplate.HEADERLESS) requireNotNull(budget).publish(root, host)
                         else budget?.withdraw(root)?.let { budget?.refresh(it) }
