@@ -14,6 +14,8 @@ internal object CardButtonScope {
             rootClass == "android.view.NotificationHeaderView"
         CardRole.HEADS_UP -> when (tag) {
             "headsUp" -> wrapper == "NotificationTemplateViewWrapper" && rootClass == "android.widget.FrameLayout"
+            "conversation" -> wrapper == "NotificationConversationTemplateViewWrapper" &&
+                rootClass == "com.android.internal.widget.ConversationLayout"
             "compactHUN" -> wrapper == "NotificationCompactHeadsUpTemplateViewWrapper" && rootClass == "android.widget.FrameLayout"
             "compactMessagingHUN" -> wrapper == "NotificationCompactMessagingTemplateViewWrapper" &&
                 rootClass == "com.android.internal.widget.CompactMessagingLayout"

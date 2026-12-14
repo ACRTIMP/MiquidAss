@@ -40,6 +40,7 @@ class CardRoleTest {
     @Test fun hunButtonsMatchTheirExactRootsWithoutNormalBodyPermission() {
         val pairs = listOf(
             Triple("NotificationTemplateViewWrapper", "android.widget.FrameLayout", "headsUp"),
+            Triple("NotificationConversationTemplateViewWrapper", "com.android.internal.widget.ConversationLayout", "conversation"),
             Triple("NotificationCompactHeadsUpTemplateViewWrapper", "android.widget.FrameLayout", "compactHUN"),
             Triple("NotificationCompactMessagingTemplateViewWrapper", "com.android.internal.widget.CompactMessagingLayout", "compactMessagingHUN"))
         for ((wrapper, root, tag) in pairs) {
@@ -66,6 +67,9 @@ class CardRoleTest {
         }
         assertFalse(CardButtonScope.supports(CardRole.PRIVATE_CONTRACTED, wrapper, header, "conversation"))
         assertFalse(CardButtonScope.supports(CardRole.PRIVATE_CONTRACTED, wrapper, root, "compactMessagingHUN"))
-        assertFalse(CardButtonScope.supports(CardRole.HEADS_UP, wrapper, root, "conversation"))
+        assertTrue(CardButtonScope.supports(CardRole.HEADS_UP, wrapper, root, "conversation"))
+        assertNull(template(CardRole.HEADS_UP, wrapper, root, "conversation"))
+        assertFalse(CardButtonScope.supports(CardRole.HEADS_UP, wrapper, header, "conversation"))
+        assertFalse(CardButtonScope.supports(CardRole.HEADS_UP, wrapper, root, "messaging"))
     }
 }

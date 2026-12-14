@@ -227,12 +227,13 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 if (currentRole == CardRole.HEADS_UP && bodyReason == null) {
                     stage = "heads-up-icon"
                     try {
-                        headsUpIcons.prepare(root, currentRole, owner.javaClass.simpleName)?.let { icon ->
-                            headsUpIcons.apply(icon, dimensions)
+                        headsUpIcons.prepare(root, currentRole, owner.javaClass.simpleName)?.let { plan ->
+                            val icon = plan.icon
+                            headsUpIcons.apply(plan, dimensions)
                             icons.apply(icon, dimensions)
                             headsUpRoots[root] = true
                             iconRoots[icon] = WeakReference(root)
-                            diagnostics.record(root, "icon", "entry=heads-up outcome=adapted")
+                            diagnostics.record(root, "icon", "entry=heads-up outcome=adapted contentStart=${dimensions.contentStart}")
                         }
                     } catch (error: Exception) {
                         exitGeometry(root); engine.failure("native-cards.heads-up-icon", error)
