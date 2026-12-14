@@ -13,7 +13,7 @@ internal class H3IconAdapter(private val access: HostAccess, private val state: 
             // This is the selected template's H3 resource padding, not an arbitrary fallback.
             state.field(icon, "mOriginalPadding", Rect(d.iconPadding, d.iconPadding, d.iconPadding, d.iconPadding))
             state.edit(icon) { it.setPadding(0, 0, 0, 0) }
-        } else {
+        } else if (icon.background != null || access.nullableField(icon, "mOriginalBackground") != null) {
             // H4 additionally strips standalone adaptive small icons; H3 did not.
             state.iconStyle(icon as ImageView) {
                 for (name in listOf("restoreBackground", "restoreColors")) {
@@ -21,6 +21,12 @@ internal class H3IconAdapter(private val access: HostAccess, private val state: 
                 }
             }
             state.edit(icon) { it.setPadding(d.iconPadding, d.iconPadding, d.iconPadding, d.iconPadding) }
+        } else {
+            // SystemUI may replace the drawable and clear its background without updating
+            // framework mAppIcon. Preserve that full-size result and the host's tint.
+            // nullableField still throws on a missing field; it does not turn ROM mismatch
+            // into a successful no-background classification.
+            state.edit(icon) { it.setPadding(0, 0, 0, 0) }
         }
     }
 }

@@ -44,7 +44,7 @@ class CardRoleTest {
 
     @Test fun publicHeaderHasNoBodyOrHiddenSpacing() {
         assertEquals(CardBodySpacing(null, null, null, null, null, null),
-            CardBodySpacing.of(CardTemplate.PUBLIC_HEADER, true, 91, 83, 37, 11, 19, 29))
+            CardBodySpacing.of(CardTemplate.PUBLIC_HEADER, true, 91, 83, 11, 19, 29))
     }
 
     @Test fun conversationButtonsDoNotGrantStandardHeaderGeometry() {

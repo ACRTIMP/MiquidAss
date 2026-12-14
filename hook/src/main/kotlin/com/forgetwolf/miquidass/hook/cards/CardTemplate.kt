@@ -35,11 +35,13 @@ internal data class CardBodySpacing(
 ) {
     companion object {
         fun of(template: CardTemplate, secondLine: Boolean, contentStart: Int, contentTop: Int,
-               contentMargin: Int, textTop: Int, single: Int, double: Int): CardBodySpacing = when (template) {
+               textTop: Int, single: Int, double: Int): CardBodySpacing = when (template) {
             CardTemplate.HEADERLESS -> CardBodySpacing(null, null, if (secondLine) double else single,
                 null, null, null)
             CardTemplate.EXPANDED -> CardBodySpacing(null, null, contentTop, contentStart, null, textTop)
-            CardTemplate.BIG_TEXT -> CardBodySpacing(contentTop, contentMargin, 0, 0, contentStart, textTop)
+            // H4 retains the actions outer container even with no action buttons.
+            // Keep its bottom budget instead of adding H3's outer tail margin too.
+            CardTemplate.BIG_TEXT -> CardBodySpacing(contentTop, null, 0, 0, contentStart, textTop)
             CardTemplate.BIG_PICTURE -> CardBodySpacing(contentTop, null, 0, contentStart, null, textTop)
             CardTemplate.PUBLIC_HEADER -> CardBodySpacing(null, null, null, null, null, null)
         }

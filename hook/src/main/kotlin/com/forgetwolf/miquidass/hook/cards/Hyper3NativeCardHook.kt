@@ -43,10 +43,12 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             "mHighlightPillColor", "mHighlightTextColor").forEach { button.getDeclaredField(it) }
         lateinit var lifecycle: CardReapplyLifecycle
         var budget: CardContractedBudget? = null
+        var endGeometry: HeaderlessEndGeometry? = null
         val groups = try { GroupCardGeometry(loader, access, diagnostics) { google.invoke(null) == true } }
         catch (error: Exception) { engine.failure("native-cards.group-contract", error); null }
         catch (error: LinkageError) { engine.failure("native-cards.group-contract-link", error); null }
         fun exitGeometry(root: View) {
+            endGeometry?.withdraw(root)
             geometryDiagnostics.cancel(root)
             appliedTemplates.remove(root)
             val budgetRow = budget?.withdraw(root)
@@ -225,6 +227,9 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         exitButton(root); engine.failure("native-cards.button-link", error)
                     }
                 } else exitButton(root)
+                if (bodyApplied && buttonApplied && template == CardTemplate.HEADERLESS)
+                    endGeometry?.register(root, host, owner)
+                else endGeometry?.withdraw(root)
                 // Pair only after both outer geometry and internal button adaptation have ended.
                 collapsedTrace?.let { geometryDiagnostics.applied(root, host, currentRole,
                     lifecycle.generation(root), it.source, it.lines.hasSecondLine) }
@@ -243,6 +248,17 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             }
         }
         lifecycle = CardReapplyLifecycle(access, diagnostics, builder, ::exit) { owner, source -> apply(owner, null, source) }
+        endGeometry = try {
+            HeaderlessEndGeometry(loader, access, engine, diagnostics) { root ->
+                appliedTemplates[root] == CardTemplate.HEADERLESS && role(root) == CardRole.PRIVATE_CONTRACTED &&
+                    !updates.active(root) && !lifecycle.pending(root) && buttonEligible(root) && checkedReason(root) == null
+            }
+        } catch (error: Exception) { engine.failure("native-cards.end-contract", error); null }
+        catch (error: LinkageError) { engine.failure("native-cards.end-contract-link", error); null }
+        val endHandles = endGeometry?.let { candidate ->
+            engine.transaction("legacy.native-cards.end") { candidate.install(this) }
+                .also { candidate.markInstalled(it != null) }
+        }
         val groupHandles = groups?.let { candidate ->
             engine.transaction("legacy.native-cards.group") {
                 candidate.install(this, { root, entry ->
@@ -266,7 +282,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
             }
             rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear()
-            geometryDiagnostics.clear(); groups?.clear(); budget?.clear(); lifecycle.clear(); builder.clear()
+            geometryDiagnostics.clear(); endGeometry?.clear(); groups?.clear(); budget?.clear(); lifecycle.clear(); builder.clear()
             updates.clear(); buttonUpdates.clear()
         }
         val handles = engine.transaction("legacy.native-cards") {
@@ -289,7 +305,10 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 observe(method, "bind-$name") { chain, phase ->
                     val owner = requireNotNull(chain.thisObject)
                     val root = access.field(owner, "mView") as View
-                    if (phase == "before") updates.enter(root)
+                    if (phase == "before") {
+                        endGeometry?.beforeHostWrite(root)
+                        updates.enter(root)
+                    }
                     else if (updates.leave(root)) {
                         diagnostics.record(root, "bound", "phase=$phase gen=${lifecycle.generation(root)} " +
                             "pending=${lifecycle.pending(root)} wrapperId=${System.identityHashCode(owner)}")
@@ -356,6 +375,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         }
         if (handles == null) {
             try { clear() } finally {
+                endHandles?.close(); endGeometry?.markInstalled(false)
                 groupHandles?.close(); groups?.markInstalled(false)
                 budgetHandles?.close(); budget?.markInstalled(false)
             }
@@ -369,6 +389,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             try { builderHandles?.close() } finally {
                 try { handles.close() } finally {
                     try { clear() } finally {
+                        endHandles?.close(); endGeometry?.markInstalled(false)
                         groupHandles?.close(); groups?.markInstalled(false)
                         budgetHandles?.close(); budget?.markInstalled(false)
                     }

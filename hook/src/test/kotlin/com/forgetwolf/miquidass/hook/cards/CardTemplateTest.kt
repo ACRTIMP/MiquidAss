@@ -31,12 +31,12 @@ class CardTemplateTest {
     }
 
     private fun spacing(template: CardTemplate, second: Boolean = false) =
-        CardBodySpacing.of(template, second, 91, 83, 37, 11, 19, 29)
+        CardBodySpacing.of(template, second, 91, 83, 11, 19, 29)
 
-    @Test fun bigTextUsesOuterTopAndInnerPaddingOnly() {
+    @Test fun bigTextUsesOuterTopAndInnerPaddingAndPreservesHostBottomBudget() {
         val plan = spacing(CardTemplate.BIG_TEXT)
         assertEquals(83, plan.outerTop)
-        assertEquals(37, plan.outerBottom)
+        assertNull(plan.outerBottom)
         assertEquals(0, plan.columnTop)
         assertEquals(0, plan.columnStartMargin)
         assertEquals(91, plan.columnStartPadding)

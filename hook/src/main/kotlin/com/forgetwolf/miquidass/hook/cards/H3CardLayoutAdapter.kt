@@ -12,7 +12,7 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
     data class Plan(
         val root: View, val template: CardTemplate, val column: View?, val row: View?,
         val outer: View?, val text: View?, val picture: View?, val header: View?,
-        val line: View, val button: View, val icons: List<View>, val carriers: List<View>,
+        val line: View, val button: View, val icons: List<View>,
         val collapsedText: View?, val collapsedTextContainer: View?,
     )
 
@@ -81,13 +81,7 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
             }
             if (header != null) require(it.parent === header) { "unexpected-header-icon" }
         }
-        val carriers = if (template == CardTemplate.PUBLIC_HEADER || template == CardTemplate.HEADERLESS)
-            emptyList() else listOfNotNull(root.androidView("actions_container"), root.androidView("smart_reply_container"))
-        carriers.forEach {
-            margins(it)
-            require(it.parent !== column) { "nested-action-carrier" }
-        }
-        return Plan(root, template, column, row, outer, text, picture, header, line, button, icons, carriers,
+        return Plan(root, template, column, row, outer, text, picture, header, line, button, icons,
             collapsedText, collapsedTextContainer)
     }
 
@@ -97,7 +91,7 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
 
     fun apply(p: Plan, d: H3CardDimensions, hasSecondLine: Boolean) {
         val spacing = CardBodySpacing.of(p.template, hasSecondLine, d.contentStart, d.contentTop,
-            d.contentMargin, d.textTop, d.single, d.double)
+            d.textTop, d.single, d.double)
         if (p.template == CardTemplate.HEADERLESS) {
             state.edit(p.root) { it.minimumHeight = d.headerlessMinimum }
             margin(requireNotNull(p.row), start = d.contentStart)
@@ -123,7 +117,7 @@ internal class H3CardLayoutAdapter(private val state: CardViewState) {
             } }
             margin(requireNotNull(p.text), top = spacing.textTop)
             p.picture?.let { margin(it, start = d.contentStart, end = d.contentEnd) }
-            p.carriers.forEach { margin(it, start = d.contentStart, end = d.contentEnd) }
+            // H4 owns action/smart-reply carrier margins and dynamic indentation.
         }
         p.header?.let { header ->
             state.params(header) { it.size(height = d.header) }
