@@ -19,6 +19,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
     private val layouts = H3CardLayoutAdapter(state)
     private val buttons = H3ButtonAdapter(access, buttonState)
     private val icons = H3IconAdapter(access, state)
+    private val headsUpIcons = HeadsUpIconGeometry(state)
+    private val headsUpRoots = WeakHashMap<View, Boolean>()
     private val buttonRoots = WeakHashMap<View, WeakReference<View>>()
     private val iconRoots = WeakHashMap<View, WeakReference<View>>()
     private val rows = WeakHashMap<View, WeakReference<Any>>()
@@ -51,6 +53,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             endGeometry?.withdraw(root)
             geometryDiagnostics.cancel(root)
             appliedTemplates.remove(root)
+            headsUpRoots.remove(root)
             val budgetRow = budget?.withdraw(root)
             try { groups?.restore(root) } finally {
                 try { state.restore(root) } finally {
@@ -122,7 +125,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             val wrapperName = owners[root].wrapperName() ?: return false
             return CardButtonScope.supports(role(root), wrapperName, root.javaClass.name, root.tag as? String)
         }
-        fun iconEligible(root: View) = (appliedTemplates.containsKey(root) || groups?.applied(root) == true) &&
+        fun iconEligible(root: View) = (appliedTemplates.containsKey(root) || groups?.applied(root) == true || headsUpRoots.containsKey(root)) &&
             checkedReason(root) == null
         budget = try {
             CardContractedBudget(loader, access, engine, diagnostics) { root ->
@@ -221,6 +224,22 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         engine.failure("native-cards.geometry-link", error)
                     }
                 } else exitGeometry(root)
+                if (currentRole == CardRole.HEADS_UP && bodyReason == null) {
+                    stage = "heads-up-icon"
+                    try {
+                        headsUpIcons.prepare(root, currentRole, owner.javaClass.simpleName)?.let { icon ->
+                            headsUpIcons.apply(icon, dimensions)
+                            icons.apply(icon, dimensions)
+                            headsUpRoots[root] = true
+                            iconRoots[icon] = WeakReference(root)
+                            diagnostics.record(root, "icon", "entry=heads-up outcome=adapted")
+                        }
+                    } catch (error: Exception) {
+                        exitGeometry(root); engine.failure("native-cards.heads-up-icon", error)
+                    } catch (error: LinkageError) {
+                        exitGeometry(root); engine.failure("native-cards.heads-up-icon-link", error)
+                    }
+                }
                 stage = "button"
                 val buttonView = root.androidView("expand_button")?.takeIf(button::isInstance)
                 val buttonAllowed = CardButtonScope.supports(currentRole, owner.javaClass.simpleName,
@@ -306,7 +325,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 catch (error: Exception) { engine.failure("native-cards.restore", error) }
                 catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
             }
-            rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear()
+            rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear(); headsUpRoots.clear()
             geometryDiagnostics.clear(); endGeometry?.clear(); groups?.clear(); budget?.clear(); lifecycle.clear(); builder.clear()
             updates.clear(); buttonUpdates.clear()
         }
