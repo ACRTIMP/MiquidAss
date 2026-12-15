@@ -319,6 +319,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 }
             }.also { candidate.markInstalled(it != null) }
         }
+        val cleanup = CardCleanup { name, error -> engine.failure("native-cards.cleanup.$name", error) }
         fun clear() {
             // One failed restoration must not strand the remaining roots or either registry.
             rows.keys.toList().forEach { root ->
@@ -327,7 +328,12 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
             }
             rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear(); headsUpRoots.clear()
-            geometryDiagnostics.clear(); endGeometry?.clear(); groups?.clear(); budget?.clear(); lifecycle.clear(); builder.clear()
+            cleanup.run("geometry-diagnostics") { geometryDiagnostics.clear() }
+            cleanup.run("end-restore") { endGeometry?.clear() }
+            cleanup.run("group-restore") { groups?.clear() }
+            cleanup.run("budget-restore") { budget?.clear() }
+            cleanup.run("lifecycle") { lifecycle.clear() }
+            cleanup.run("builder") { builder.clear() }
             updates.clear(); buttonUpdates.clear()
         }
         val handles = engine.transaction("legacy.native-cards") {
@@ -419,12 +425,20 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 result
             }
         }
+        fun closeOptional() {
+            cleanup.run("action-restore") { actionGeometry?.clear() }
+            cleanup.run("action-unhook") { actionHandles?.close() }
+            cleanup.run("action-disabled") { actionGeometry?.markInstalled(false) }
+            cleanup.run("end-unhook") { endHandles?.close() }
+            cleanup.run("end-disabled") { endGeometry?.markInstalled(false) }
+            cleanup.run("group-unhook") { groupHandles?.close() }
+            cleanup.run("group-disabled") { groups?.markInstalled(false) }
+            cleanup.run("budget-unhook") { budgetHandles?.close() }
+            cleanup.run("budget-disabled") { budget?.markInstalled(false) }
+        }
         if (handles == null) {
             try { clear() } finally {
-                actionGeometry?.clear(); actionHandles?.close(); actionGeometry?.markInstalled(false)
-                endHandles?.close(); endGeometry?.markInstalled(false)
-                groupHandles?.close(); groups?.markInstalled(false)
-                budgetHandles?.close(); budget?.markInstalled(false)
+                closeOptional()
             }
             return null
         }
@@ -436,10 +450,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             try { builderHandles?.close() } finally {
                 try { handles.close() } finally {
                     try { clear() } finally {
-                        actionGeometry?.clear(); actionHandles?.close(); actionGeometry?.markInstalled(false)
-                        endHandles?.close(); endGeometry?.markInstalled(false)
-                        groupHandles?.close(); groups?.markInstalled(false)
-                        budgetHandles?.close(); budget?.markInstalled(false)
+                        closeOptional()
                     }
                 }
             }

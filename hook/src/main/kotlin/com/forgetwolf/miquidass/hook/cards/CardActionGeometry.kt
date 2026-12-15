@@ -173,6 +173,7 @@ internal class CardActionGeometry(
     fun clear() {
         val current = entries.toList()
         entries.clear()
-        current.forEach { (list, entry) -> restore(list, entry) }
+        val cleanup = CardCleanup { name, error -> engine.failure("native-cards.$name", error) }
+        current.forEach { (list, entry) -> cleanup.run("action-restore") { restore(list, entry) } }
     }
 }

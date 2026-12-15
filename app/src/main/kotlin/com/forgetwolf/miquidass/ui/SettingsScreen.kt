@@ -31,7 +31,7 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
                     Text(state.connection, style = MaterialTheme.typography.titleMedium)
                     Text(state.sync, style = MaterialTheme.typography.bodyMedium)
                     Text(if (state.hasScope) "作用域包含系统界面；这不代表 hook 已生效。"
-                        else "请在 hraell 中启用模块，并勾选系统界面作用域。",
+                        else "请在 ${state.managerName ?: "框架管理器"} 中启用模块，并勾选系统界面作用域。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

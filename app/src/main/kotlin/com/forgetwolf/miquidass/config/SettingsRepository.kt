@@ -25,6 +25,7 @@ data class SettingsState(
     val connection: String = "等待框架连接",
     val sync: String = "配置保存在本机",
     val hasScope: Boolean = false,
+    val managerName: String? = null,
     val notificationCardStyle: NotificationCardStyle = NotificationCardStyle.UNKNOWN,
 )
 
@@ -130,7 +131,7 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
             mutex.withLock {
                 if (this@SettingsRepository.service === service) {
                     this@SettingsRepository.service = null
-                    mutable.value = mutable.value.copy(connection = "框架连接已断开", sync = "保留本地配置，等待重新同步", hasScope = false)
+                    mutable.value = mutable.value.copy(connection = "框架连接已断开", sync = "保留本地配置，等待重新同步", hasScope = false, managerName = null)
                 }
             }
         }
@@ -150,11 +151,12 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
             check(saved) { "Remote preference commit failed" }
             mutable.value = mutable.value.copy(
                 connection = "${current.frameworkName} · API ${current.apiVersion}",
+                managerName = current.frameworkName.takeIf { it.isNotBlank() },
                 hasScope = "com.android.systemui" in current.scope,
                 sync = "配置已同步；重启 SystemUI 后读取新设置",
             )
         } catch (_: Exception) {
-            mutable.value = mutable.value.copy(connection = "框架配置服务暂不可用", sync = "本地配置已保留；同步未完成", hasScope = false)
+            mutable.value = mutable.value.copy(connection = "框架配置服务暂不可用", sync = "本地配置已保留；同步未完成", hasScope = false, managerName = null)
         }
     }
 }
