@@ -96,6 +96,8 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
 
     fun setLockscreenWhiteTextFix(enabled: Boolean) = update { it.copy(lockscreenWhiteTextFix = enabled) }
 
+    fun setHideLockscreenFingerprint(enabled: Boolean) = update { it.copy(hideLockscreenFingerprint = enabled) }
+
     fun setLegacyNative(enabled: Boolean) = update(requireNativeStyle = true) { it.copy(legacyNative = enabled) }
 
     private fun update(requireNativeStyle: Boolean = false, transform: (SettingsSnapshot) -> SettingsSnapshot) {

@@ -25,7 +25,8 @@ import com.forgetwolf.miquidass.config.NotificationCardStyle
 @Composable
 fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
     onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit,
-    onDisableScrollChanged: (Boolean) -> Unit, onLockscreenWhiteTextFixChanged: (Boolean) -> Unit) {
+    onDisableScrollChanged: (Boolean) -> Unit, onLockscreenWhiteTextFixChanged: (Boolean) -> Unit,
+    onHideLockscreenFingerprintChanged: (Boolean) -> Unit) {
     var showOther by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showOther) { showOther = false }
     Scaffold(topBar = {
@@ -60,7 +61,7 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
             .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (showOther) {
-                OtherSettings(state, onWallpaperFixChanged, onLockscreenWhiteTextFixChanged)
+                OtherSettings(state, onWallpaperFixChanged, onLockscreenWhiteTextFixChanged, onHideLockscreenFingerprintChanged)
             } else {
                 Text(stringResource(R.string.home_headline), style = MaterialTheme.typography.headlineMedium)
                 Text(stringResource(R.string.experimental_version, BuildConfig.VERSION_NAME),
@@ -105,7 +106,13 @@ private fun FrameworkStatus(state: SettingsState) {
 
 @Composable
 private fun OtherSettings(state: SettingsState, onWallpaperFixChanged: (Boolean) -> Unit,
-                          onLockscreenWhiteTextFixChanged: (Boolean) -> Unit) {
+                          onLockscreenWhiteTextFixChanged: (Boolean) -> Unit,
+                          onHideLockscreenFingerprintChanged: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(stringResource(R.string.section_fingerprint))
+        SettingSwitch(stringResource(R.string.hide_fingerprint_title), stringResource(R.string.hide_fingerprint_description),
+            state.settings.hideLockscreenFingerprint, true, onHideLockscreenFingerprintChanged)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle(stringResource(R.string.section_white_text))
         SettingSwitch(stringResource(R.string.lockscreen_white_text_title),

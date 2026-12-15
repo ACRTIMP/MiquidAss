@@ -34,6 +34,11 @@
     <string name="disable_scroll_description">关闭普通锁屏通知列表的滚动。</string>
     <string name="notification_scope_note">Tips: 经典与原生样式共享排列策略。原生通知恢复仅针对系统原生样式；Live Activity由系统处理，本模块不会对其进行改动。</string>
 
+    <!-- Other page: fingerprint -->
+    <string name="section_fingerprint">锁屏指纹</string>
+    <string name="hide_fingerprint_title">隐藏锁屏指纹图标</string>
+    <string name="hide_fingerprint_description">隐藏亮屏锁屏和 AOD 的指纹图案，保留指纹识别及按压动画。默认关闭，切换后需重启 SystemUI。</string>
+
     <!-- Other page: white text -->
     <string name="section_white_text">修复白字</string>
     <string name="lockscreen_white_text_title">锁屏白字</string>

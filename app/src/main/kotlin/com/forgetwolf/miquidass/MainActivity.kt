@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
                     onWallpaperFixChanged = repository::setWallpaperFix,
                     onDisableScrollChanged = repository::setDisableKeyguardScroll,
                     onLockscreenWhiteTextFixChanged = repository::setLockscreenWhiteTextFix,
+                    onHideLockscreenFingerprintChanged = repository::setHideLockscreenFingerprint,
                 )
             }
         }

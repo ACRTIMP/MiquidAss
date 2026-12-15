@@ -2,6 +2,7 @@ package com.forgetwolf.miquidass.hook
 
 import android.os.Build
 import com.forgetwolf.miquidass.hook.fix.WallpaperTargetFix
+import com.forgetwolf.miquidass.hook.fix.LockscreenFingerprintIconHook
 import com.forgetwolf.miquidass.hook.fix.color.NativeColorRecoveryHook
 import com.forgetwolf.miquidass.core.Configuration
 import com.forgetwolf.miquidass.core.SettingsSnapshot
@@ -32,6 +33,7 @@ class ModuleEntry : XposedModule() {
     private var wallpaperDiag: AutoCloseable? = null
     private var wallpaperStartupDiag: AutoCloseable? = null
     private var wallpaperFix: AutoCloseable? = null
+    private var fingerprintIcon: AutoCloseable? = null
     private var colorRecovery: AutoCloseable? = null
     private var notificationIdentity: AutoCloseable? = null
     private var notificationTemplates: AutoCloseable? = null
@@ -140,6 +142,12 @@ class ModuleEntry : XposedModule() {
 
             }
             // Independent feature; isolation profiles install no repair hooks.
+            if (audit.otherFeatures && snapshot.hideLockscreenFingerprint && Build.VERSION.SDK_INT == 37) {
+                try { fingerprintIcon = LockscreenFingerprintIconHook(engine).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("fingerprint-icon.initialize", error) }
+                catch (error: LinkageError) { engine.failure("fingerprint-icon.link", error) }
+                engine.log("fingerprintIconInstalled=${fingerprintIcon != null}")
+            }
             if (audit.otherFeatures && snapshot.lockscreenWhiteTextFix && Build.VERSION.SDK_INT == 37) {
                 try { colorRecovery = NativeColorRecoveryHook(engine, audit.diagnostics).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("native-color.initialize", error) }
