@@ -64,7 +64,7 @@ applies to LIST; STACK and NUMBER retain the host placement. The host reads
 `Settings.System.default_keyguard_notif_state` (`1=LIST`, `2=STACK`, `3=NUMBER`),
 not the same-named Secure setting.
 
-GitHub Actions runs architecture checks, JVM tests, Android lint, and debug APK assembly.
+GitHub Actions runs architecture checks, JVM tests, Android lint, and compact APK assembly.
 It uploads the APK and reports; no signing secrets or installation commands are required.
 CI debug signing is for testing; keys can change between runners, so those APKs are not a
 stable signed upgrade channel. A persistent release key is needed before regular releases.
@@ -76,16 +76,17 @@ Set `sdk.dir` in ignored `local.properties` or `ANDROID_HOME`, then run:
 .\build.ps1
 ```
 
-Or `bash ./gradlew :core:test :app:lintDebug :app:assembleDebug` on Linux.
+Or `bash ./gradlew :core:test :hook:testDebugUnitTest :app:lintCompact :app:assembleCompact` on Linux.
 
-CI also builds `:app:assembleCompact` alongside debug for size comparison. `app-compact.apk`
+Version 1.0 uses the device-accepted compact build as the default artifact. `app-compact.apk`
 uses R8 and resource shrinking, omits debug-only Compose tooling, and retains the same feature
 configuration. H3 dimensions resolved by name have an explicit resource keep rule and are checked
-in both APKs. The compact artifact uses the CI debug signing key for testing; it is not a
+in the APK. The compact artifact uses the existing CI debug signing key; it is not a
 production-signed release. Keys can differ between CI runs, so an APK from another run may not
-install over an existing installation. The workflow summary reports the actual byte/MiB difference;
-the verification artifact includes the compact R8 mapping and removal reports. Validate framework
-connection, hook loading, notification layouts and AOD behavior on-device before adopting compact.
+install over an existing installation. The verification artifact includes the compact R8 mapping
+and removal reports. Debug remains available with `.\build.ps1 -DebugApk` or
+`bash ./gradlew :app:assembleDebug`. To repeat the size comparison, build both variants and run
+`python tools/compare_apk_sizes.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/compact/app-compact.apk --output dependency-reports/apk-size.md`.
 The compile SDK is 37, as required by the official API/service 102 artifacts;
 private SystemUI internals are still resolved reflectively at runtime.
 The official libxposed API is **compileOnly** and must not be bundled.

@@ -34,31 +34,19 @@ jobs:
       - name: Export dependency inventories
         run: |
           mkdir -p dependency-reports
-          bash ./gradlew :app:dependencies --configuration debugRuntimeClasspath --console=plain > dependency-reports/app-runtime.txt
           bash ./gradlew :app:dependencies --configuration compactRuntimeClasspath --console=plain > dependency-reports/app-compact-runtime.txt
           bash ./gradlew :hook:dependencies --configuration debugCompileClasspath --console=plain > dependency-reports/hook-compile.txt
           bash ./gradlew :core:dependencies --configuration testRuntimeClasspath --console=plain > dependency-reports/core-tests.txt
       - name: Test, lint, and build
         run: |
           set -o pipefail
-          bash ./gradlew -Pp0Trace=false :core:test :hook:testDebugUnitTest :app:lintDebug :app:lintCompact :app:assembleDebug :app:assembleCompact --stacktrace 2>&1 | tee build.log
+          bash ./gradlew -Pp0Trace=false :core:test :hook:testDebugUnitTest :app:lintCompact :app:assembleCompact --stacktrace 2>&1 | tee build.log
       - name: Summarize build failure
         if: failure()
         run: python3 tools/summarize_build.py
       - name: Check module packaging
         run: |
-          python3 tools/check_apk.py app/build/outputs/apk/debug/app-debug.apk --aapt2 "$ANDROID_HOME/build-tools/37.0.0/aapt2"
           python3 tools/check_apk.py app/build/outputs/apk/compact/app-compact.apk --aapt2 "$ANDROID_HOME/build-tools/37.0.0/aapt2"
-      - name: Compare APK sizes
-        run: |
-          python3 tools/compare_apk_sizes.py app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/compact/app-compact.apk --output dependency-reports/apk-size.md
-          cat dependency-reports/apk-size.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload APK directly
-        uses: actions/upload-artifact@v7
-        with:
-          path: app/build/outputs/apk/debug/app-debug.apk
-          archive: false
-          if-no-files-found: error
       - name: Upload compact APK directly
         uses: actions/upload-artifact@v7
         with:
@@ -72,7 +60,6 @@ jobs:
           path: |
             core/build/reports/tests/
             hook/build/reports/tests/
-            app/build/reports/lint-results-debug.*
             app/build/reports/lint-results-compact.*
             app/build/outputs/mapping/compact/
             dependency-reports/

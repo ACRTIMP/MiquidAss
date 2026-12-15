@@ -12,8 +12,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 55
-        versionName = "0.1.0-alpha18-compact-theme"
+        versionCode = 56
+        versionName = "1.0"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.
@@ -21,8 +21,8 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildTypes {
         release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
-        // Comparison artifact, not a production signing configuration. Same features as debug,
-        // without Compose tooling; CI's debug key allows installing either artifact from this run.
+        // Default CI artifact: accepted compact build without Compose tooling.
+        // Uses the existing CI debug key; this is not a persistent release signing setup.
         create("compact") {
             initWith(getByName("release"))
             isShrinkResources = true

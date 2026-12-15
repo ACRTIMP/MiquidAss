@@ -1,8 +1,9 @@
 [CmdletBinding()]
-param([switch]$SkipLint)
+param([switch]$SkipLint, [switch]$DebugApk)
 $ErrorActionPreference = 'Stop'
-$tasks = @(':core:test', ':app:assembleDebug')
-if (-not $SkipLint) { $tasks += ':app:lintDebug' }
+$variant = if ($DebugApk) { 'Debug' } else { 'Compact' }
+$tasks = @(':core:test', ':hook:testDebugUnitTest', ":app:assemble$variant")
+if (-not $SkipLint) { $tasks += ":app:lint$variant" }
 Push-Location $PSScriptRoot
 try {
     & "$PSScriptRoot\gradlew.bat" @tasks '--console=plain'
