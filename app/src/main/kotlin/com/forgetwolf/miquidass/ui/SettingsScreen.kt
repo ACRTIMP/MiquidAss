@@ -1,83 +1,127 @@
 package com.forgetwolf.miquidass.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.forgetwolf.miquidass.BuildConfig
+import com.forgetwolf.miquidass.R
 import com.forgetwolf.miquidass.config.SettingsState
 import com.forgetwolf.miquidass.config.NotificationCardStyle
-import com.forgetwolf.miquidass.legacy.LegacyCardSupport
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
     onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit,
     onDisableScrollChanged: (Boolean) -> Unit, onLockscreenWhiteTextFixChanged: (Boolean) -> Unit) {
-    Scaffold(topBar = { TopAppBar(title = { Text("MiquidAss") }) }) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text("让通知回到熟悉的位置。", style = MaterialTheme.typography.headlineMedium)
-            Text("${BuildConfig.VERSION_NAME} · 实验版本", style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary)
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(state.connection, style = MaterialTheme.typography.titleMedium)
-                    Text(state.sync, style = MaterialTheme.typography.bodyMedium)
-                    Text(if (state.hasScope) "作用域包含系统界面；这不代表 hook 已生效。"
-                        else "请在 ${state.managerName ?: "框架管理器"} 中启用模块，并勾选系统界面作用域。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var showOther by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showOther) { showOther = false }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(stringResource(if (showOther) R.string.other_title else R.string.app_name)) },
+            navigationIcon = {
+                if (showOther) TextButton(onClick = { showOther = false }) {
+                    Text(stringResource(R.string.back))
                 }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("通知", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                SettingSwitch("锁屏通知从上向下排列", "实验性：当前支持 Android 17 清单模式。使用当前时钟的布局边界；其他排列模式由系统处理。",
-                    state.settings.topDown, true, onTopDownChanged)
-                val nativeDescription = when (state.notificationCardStyle) {
-                    NotificationCardStyle.NATIVE -> LegacyCardSupport.REASON
-                    NotificationCardStyle.CLASSIC -> "当前为经典通知样式，仅原生样式可用。已保存的开关选择会保留。"
-                    NotificationCardStyle.UNKNOWN -> "暂时无法确认通知样式，请先在系统设置中选择原生通知，再返回此页面。已保存的选择会保留。"
+            },
+            actions = {
+                if (!showOther) TextButton(onClick = { showOther = true }) {
+                    Text(stringResource(R.string.other_title))
                 }
-                SettingSwitch("恢复澎湃 3 原生通知", nativeDescription,
-                    state.settings.legacyNative, state.notificationCardStyle == NotificationCardStyle.NATIVE, onNativeChanged)
-                SettingSwitch("关闭澎湃 4 锁屏通知滚动",
-                    "仅关闭普通锁屏通知列表的滚动；通知栏仍由系统处理。默认关闭，切换后需重启 SystemUI。",
-                    state.settings.disableKeyguardScroll, true, onDisableScrollChanged)
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("修复白字", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                SettingSwitch("锁屏白字",
-                    "实验性：修复退出 AOD 后部分原生分组通知（如 USB）正文残留白字。仅原生通知样式、浅色模式且非玻璃材质时生效。独立于通知排列，默认关闭；切换后需重启 SystemUI。",
-                    state.settings.lockscreenWhiteTextFix, true, onLockscreenWhiteTextFixChanged)
-                SettingSwitch("切换白字",
-                    "待实现：处理锁屏与 AOD 切换时，文字先变白、背景尚未变暗的短暂错位。",
-                    false, false, {})
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("锁屏壁纸", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                SettingSwitch("修复重启 SystemUI 后首次 AOD 壁纸丢失",
-                    "实验性：条件就绪后补一次壁纸显示请求。默认关闭，切换后需重启 SystemUI；可能出现短暂闪烁。",
-                    state.settings.wallpaperFix, true, onWallpaperFixChanged)
-            }
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("测试前", style = MaterialTheme.typography.titleMedium)
-                    Text("保存开关后，请自行重启 SystemUI 再验收。应用不会自动安装、重启或修改系统通知样式。",
-                        style = MaterialTheme.typography.bodyMedium)
-                    Text("恢复方式：关闭开关并重启 SystemUI；也可在框架中停用模块。",
-                        style = MaterialTheme.typography.bodySmall)
+            },
+        )
+    }) { insets ->
+        // Each page keeps its own scroll position across navigation and recreation.
+        val mainScroll = rememberScrollState()
+        val otherScroll = rememberScrollState()
+        Column(Modifier.fillMaxSize().padding(insets)
+            .verticalScroll(if (showOther) otherScroll else mainScroll)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (showOther) {
+                OtherSettings(state, onWallpaperFixChanged, onLockscreenWhiteTextFixChanged)
+            } else {
+                Text(stringResource(R.string.home_headline), style = MaterialTheme.typography.headlineMedium)
+                Text(stringResource(R.string.experimental_version, BuildConfig.VERSION_NAME),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                FrameworkStatus(state)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SectionTitle(stringResource(R.string.section_notifications))
+                    SettingSwitch(stringResource(R.string.top_down_title), stringResource(R.string.top_down_description),
+                        state.settings.topDown, true, onTopDownChanged)
+                    val nativeDescription = when (state.notificationCardStyle) {
+                        NotificationCardStyle.NATIVE -> R.string.native_cards_description
+                        NotificationCardStyle.CLASSIC -> R.string.native_cards_classic_description
+                        NotificationCardStyle.UNKNOWN -> R.string.native_cards_unknown_description
+                    }
+                    SettingSwitch(stringResource(R.string.native_cards_title), stringResource(nativeDescription),
+                        state.settings.legacyNative, state.notificationCardStyle == NotificationCardStyle.NATIVE, onNativeChanged)
+                    SettingSwitch(stringResource(R.string.disable_scroll_title), stringResource(R.string.disable_scroll_description),
+                        state.settings.disableKeyguardScroll, true, onDisableScrollChanged)
                 }
+                Text(stringResource(R.string.notification_scope_note), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text("经典与原生样式共享排列策略。原生通知恢复仅针对系统原生样式；特殊功能卡片由系统处理。",
+        }
+    }
+}
+
+@Composable
+private fun FrameworkStatus(state: SettingsState) {
+    val manager = state.managerName ?: stringResource(R.string.framework_manager)
+    val connection = if (state.connection == R.string.framework_connected)
+        stringResource(state.connection, manager, state.managerApiVersion) else stringResource(state.connection)
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(connection, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(state.sync), style = MaterialTheme.typography.bodyMedium)
+            Text(if (state.hasScope) stringResource(R.string.scope_present)
+                else stringResource(R.string.scope_missing, manager),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+private fun OtherSettings(state: SettingsState, onWallpaperFixChanged: (Boolean) -> Unit,
+                          onLockscreenWhiteTextFixChanged: (Boolean) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(stringResource(R.string.section_white_text))
+        SettingSwitch(stringResource(R.string.lockscreen_white_text_title),
+            stringResource(R.string.lockscreen_white_text_description),
+            state.settings.lockscreenWhiteTextFix, true, onLockscreenWhiteTextFixChanged)
+        SettingSwitch(stringResource(R.string.transition_white_text_title),
+            stringResource(R.string.transition_white_text_description), false, false, {})
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(stringResource(R.string.section_wallpaper))
+        SettingSwitch(stringResource(R.string.wallpaper_fix_title), stringResource(R.string.wallpaper_fix_description),
+            state.settings.wallpaperFix, true, onWallpaperFixChanged)
+    }
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.usage_title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.usage_restart), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.usage_recovery), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String) {
+    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
 }
 
 @Composable

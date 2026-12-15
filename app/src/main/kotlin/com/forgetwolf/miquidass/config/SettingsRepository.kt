@@ -5,6 +5,7 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.forgetwolf.miquidass.R
 import com.forgetwolf.miquidass.core.Configuration
 import com.forgetwolf.miquidass.core.SettingsSnapshot
 import io.github.libxposed.service.XposedService
@@ -22,10 +23,12 @@ enum class NotificationCardStyle { NATIVE, CLASSIC, UNKNOWN }
 
 data class SettingsState(
     val settings: SettingsSnapshot = SettingsSnapshot(),
-    val connection: String = "等待框架连接",
-    val sync: String = "配置保存在本机",
+    // Resource IDs are resolved by Compose using the current UI configuration.
+    val connection: Int = R.string.framework_waiting,
+    val sync: Int = R.string.config_local,
     val hasScope: Boolean = false,
     val managerName: String? = null,
+    val managerApiVersion: Int = 0,
     val notificationCardStyle: NotificationCardStyle = NotificationCardStyle.UNKNOWN,
 )
 
@@ -108,7 +111,7 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
                     .apply { next.booleans().forEach { (key, value) -> putBoolean(key, value) } }
                     .commit()
                 if (!saved) {
-                    mutable.value = mutable.value.copy(sync = "本地保存失败，设置未更改")
+                    mutable.value = mutable.value.copy(sync = R.string.config_save_failed)
                     return@withLock
                 }
                 mutable.value = mutable.value.copy(settings = next)
@@ -131,7 +134,9 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
             mutex.withLock {
                 if (this@SettingsRepository.service === service) {
                     this@SettingsRepository.service = null
-                    mutable.value = mutable.value.copy(connection = "框架连接已断开", sync = "保留本地配置，等待重新同步", hasScope = false, managerName = null)
+                    mutable.value = mutable.value.copy(connection = R.string.framework_disconnected,
+                        sync = R.string.config_waiting_resync, hasScope = false, managerName = null,
+                        managerApiVersion = 0)
                 }
             }
         }
@@ -139,7 +144,7 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
 
     private fun publish() {
         val current = service ?: run {
-            mutable.value = mutable.value.copy(sync = "已保存本地；框架连接后自动同步")
+            mutable.value = mutable.value.copy(sync = R.string.config_waiting_connection)
             return
         }
         try {
@@ -150,13 +155,16 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
                 .commit()
             check(saved) { "Remote preference commit failed" }
             mutable.value = mutable.value.copy(
-                connection = "${current.frameworkName} · API ${current.apiVersion}",
+                connection = R.string.framework_connected,
                 managerName = current.frameworkName.takeIf { it.isNotBlank() },
+                managerApiVersion = current.apiVersion,
                 hasScope = "com.android.systemui" in current.scope,
-                sync = "配置已同步；重启 SystemUI 后读取新设置",
+                sync = R.string.config_synced,
             )
         } catch (_: Exception) {
-            mutable.value = mutable.value.copy(connection = "框架配置服务暂不可用", sync = "本地配置已保留；同步未完成", hasScope = false, managerName = null)
+            mutable.value = mutable.value.copy(connection = R.string.framework_unavailable,
+                sync = R.string.config_sync_incomplete, hasScope = false, managerName = null,
+                managerApiVersion = 0)
         }
     }
 }

@@ -1,1 +1,51 @@
-<resources><string name="app_name">MiquidAss</string></resources>
+<resources>
+    <string name="app_name">MiquidAss</string>
+
+    <!-- Navigation and home -->
+    <string name="other_title">其他</string>
+    <string name="back">返回</string>
+    <string name="home_headline">雷军！金凡！</string>
+    <string name="experimental_version">%1$s · 实验版本</string>
+
+    <!-- Framework and configuration status. Keep numbered format placeholders. -->
+    <string name="framework_manager">框架管理器</string>
+    <string name="framework_waiting">等待框架连接</string>
+    <string name="framework_connected">%1$s · API %2$d</string>
+    <string name="framework_disconnected">框架连接已断开</string>
+    <string name="framework_unavailable">框架配置服务暂不可用</string>
+    <string name="config_local">配置保存在本机</string>
+    <string name="config_save_failed">本地保存失败，设置未更改</string>
+    <string name="config_waiting_resync">保留本地配置，等待重新同步</string>
+    <string name="config_waiting_connection">已保存本地；框架连接后自动同步</string>
+    <string name="config_synced">配置已同步；请重启 SystemUI </string>
+    <string name="config_sync_incomplete">本地配置已保留；同步未完成</string>
+    <string name="scope_present">作用域包含系统界面；不代表 hook 已生效。</string>
+    <string name="scope_missing">请在 %1$s 中启用模块，并勾选系统界面作用域。</string>
+
+    <!-- Main page: notifications -->
+    <string name="section_notifications">通知</string>
+    <string name="top_down_title">锁屏通知锚点回归</string>
+    <string name="top_down_description">恢复通知锚点至顶部</string>
+    <string name="native_cards_title">恢复澎湃 3 原生通知</string>
+    <string name="native_cards_description">恢复普通通知原生布局。</string>
+    <string name="native_cards_classic_description">当前为经典通知样式，此功能仅原生样式可用。</string>
+    <string name="native_cards_unknown_description">暂时无法确认通知样式，请在系统设置中选择原生通知，再返回此页面。已保存的选择会保留。</string>
+    <string name="disable_scroll_title">关闭澎湃 4 锁屏通知滚动</string>
+    <string name="disable_scroll_description">关闭普通锁屏通知列表的滚动。</string>
+    <string name="notification_scope_note">Tips: 经典与原生样式共享排列策略。原生通知恢复仅针对系统原生样式；Live Activity由系统处理，本模块不会对其进行改动。</string>
+
+    <!-- Other page: white text -->
+    <string name="section_white_text">修复白字</string>
+    <string name="lockscreen_white_text_title">锁屏白字</string>
+    <string name="lockscreen_white_text_description">修复退出 AOD 后部分原生分组通知文字不跟随变黑/白导致可读性约等于没有。</string>
+    <string name="transition_white_text_title">切换白字</string>
+    <string name="transition_white_text_description">尚未实现，锁屏-AOD切换会出现通知文字固定黑/白的情况，但看起来是雷军和金凡造成的而不是此模块的问题。</string>
+
+    <!-- Other page: wallpaper and usage -->
+    <string name="section_wallpaper">锁屏壁纸</string>
+    <string name="wallpaper_fix_title">修复重启 SystemUI 后首次 AOD 壁纸丢失</string>
+    <string name="wallpaper_fix_description">实验性：条件就绪后补一次壁纸显示请求。默认关闭，切换后需重启 SystemUI；可能出现短暂闪烁。</string>
+    <string name="usage_title">使用说明</string>
+    <string name="usage_restart">保存开关后，请自行重启 SystemUI 。</string>
+    <string name="usage_recovery">恢复方式：关闭开关并重启 SystemUI；也可直接在框架中停用模块。</string>
+</resources>
