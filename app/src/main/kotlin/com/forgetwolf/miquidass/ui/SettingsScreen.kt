@@ -29,19 +29,28 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
     var showOther by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showOther) { showOther = false }
     Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(stringResource(if (showOther) R.string.other_title else R.string.app_name)) },
-            navigationIcon = {
-                if (showOther) TextButton(onClick = { showOther = false }) {
-                    Text(stringResource(R.string.back))
+        if (showOther) {
+            Surface {
+                Column(Modifier.fillMaxWidth().statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = { showOther = false }) {
+                        Text(stringResource(R.string.back))
+                    }
+                    Text(stringResource(R.string.other_title), style = MaterialTheme.typography.titleLarge)
                 }
-            },
-            actions = {
-                if (!showOther) TextButton(onClick = { showOther = true }) {
-                    Text(stringResource(R.string.other_title))
+            }
+        } else {
+            TopAppBar(
+                title = { Text(stringResource(R.string.app_name)) },
+                actions = {
+                    FilledTonalButton(onClick = { showOther = true },
+                        modifier = Modifier.padding(end = 12.dp)) {
+                        Text(stringResource(R.string.other_title))
+                    }
                 }
-            },
-        )
+            )
+        }
     }) { insets ->
         // Each page keeps its own scroll position across navigation and recreation.
         val mainScroll = rememberScrollState()

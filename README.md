@@ -77,6 +77,15 @@ Set `sdk.dir` in ignored `local.properties` or `ANDROID_HOME`, then run:
 ```
 
 Or `bash ./gradlew :core:test :app:lintDebug :app:assembleDebug` on Linux.
+
+CI also builds `:app:assembleCompact` alongside debug for size comparison. `app-compact.apk`
+uses R8 and resource shrinking, omits debug-only Compose tooling, and retains the same feature
+configuration. H3 dimensions resolved by name have an explicit resource keep rule and are checked
+in both APKs. The compact artifact uses the CI debug signing key for testing; it is not a
+production-signed release. Keys can differ between CI runs, so an APK from another run may not
+install over an existing installation. The workflow summary reports the actual byte/MiB difference;
+the verification artifact includes the compact R8 mapping and removal reports. Validate framework
+connection, hook loading, notification layouts and AOD behavior on-device before adopting compact.
 The compile SDK is 37, as required by the official API/service 102 artifacts;
 private SystemUI internals are still resolved reflectively at runtime.
 The official libxposed API is **compileOnly** and must not be bundled.

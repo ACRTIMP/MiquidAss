@@ -12,8 +12,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 54
-        versionName = "0.1.0-alpha17-settings-icon"
+        versionCode = 55
+        versionName = "0.1.0-alpha18-compact-theme"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.
@@ -21,6 +21,15 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildTypes {
         release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
+        // Comparison artifact, not a production signing configuration. Same features as debug,
+        // without Compose tooling; CI's debug key allows installing either artifact from this run.
+        create("compact") {
+            initWith(getByName("release"))
+            isShrinkResources = true
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
 }
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
@@ -31,9 +40,10 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.compose.ui)
-    implementation(libs.compose.preview)
     debugImplementation(libs.compose.tooling)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.compose)
     implementation(libs.libxposed.service)
+    // R8 needs the externally supplied hook API on its classpath; never package it.
+    compileOnly(libs.libxposed.api)
 }
