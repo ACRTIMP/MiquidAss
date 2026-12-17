@@ -4,6 +4,11 @@ on:
     paths-ignore: ['docs/**', '**/*.md']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_signing:
+        description: 'Build with the permanent release key (APK artifact only)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -38,9 +43,29 @@ jobs:
           bash ./gradlew :hook:dependencies --configuration debugCompileClasspath --console=plain > dependency-reports/hook-compile.txt
           bash ./gradlew :core:dependencies --configuration testRuntimeClasspath --console=plain > dependency-reports/core-tests.txt
       - name: Test, lint, and build
+        if: github.event_name != 'workflow_dispatch' || !inputs.release_signing
         run: |
           set -o pipefail
           bash ./gradlew -Pp0Trace=false :core:test :hook:testDebugUnitTest :app:lintCompact :app:assembleCompact --stacktrace 2>&1 | tee build.log
+      - name: Test, lint, and build with release signing
+        if: github.event_name == 'workflow_dispatch' && inputs.release_signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ runner.temp }}/miquidass-release.jks
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}"
+          : "${KEYSTORE_PASSWORD:?Missing KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing KEY_ALIAS}"
+          : "${KEY_PASSWORD:?Missing KEY_PASSWORD}"
+          umask 077
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          bash ./gradlew --no-daemon -PreleaseSigning=true -Pp0Trace=false :core:test :hook:testDebugUnitTest :app:lintCompact :app:assembleCompact --stacktrace 2>&1 | tee build.log
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/compact/app-compact.apk
       - name: Summarize build failure
         if: failure()
         run: python3 tools/summarize_build.py

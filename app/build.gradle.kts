@@ -5,6 +5,9 @@ plugins {
 val p0Stage = providers.gradleProperty("p0Stage").orElse("0").get().toInt().also {
     require(it in 0..3) { "p0Stage must be 0, 1, 2 or 3" }
 }
+val releaseSigning = providers.gradleProperty("releaseSigning").orElse("false").get().toBooleanStrict()
+fun signingEnvironment(name: String): String = providers.environmentVariable(name).orNull
+    ?.takeIf { it.isNotBlank() } ?: error("Release signing requires $name")
 android {
     namespace = "com.forgetwolf.miquidass"
     compileSdk = 37
@@ -12,22 +15,30 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 57
-        versionName = "1.0.1-fingerprint-test"
+        versionCode = 58
+        versionName = "1.0.1"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.
     sourceSets.getByName("main").assets.srcDir(rootProject.file("LICENSES"))
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    if (releaseSigning) {
+        signingConfigs.create("distribution") {
+            storeFile = file(signingEnvironment("KEYSTORE_PATH")).also { require(it.isFile) { "Keystore file missing" } }
+            storePassword = signingEnvironment("KEYSTORE_PASSWORD")
+            keyAlias = signingEnvironment("KEY_ALIAS")
+            keyPassword = signingEnvironment("KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
         // Default CI artifact: accepted compact build without Compose tooling.
-        // Uses the existing CI debug key; this is not a persistent release signing setup.
+        // Formal signing is explicitly enabled only by the manual distribution build.
         create("compact") {
             initWith(getByName("release"))
             isShrinkResources = true
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseSigning) "distribution" else "debug")
             matchingFallbacks += listOf("release")
         }
     }
