@@ -7,6 +7,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class H4ClockBoundsFlowTest {
+    // Coroutine debug stack recovery can copy standard exceptions. A payload-bearing sentinel
+    // keeps identity observable so this test checks adapter propagation, not recovery behavior.
+    private class DownstreamFailure(val marker: Any) : IllegalStateException("downstream")
     @Suppress("UNCHECKED_CAST")
     @Test fun minimumAndTemplateChangesPublishWithoutPlaceholderChange() = runBlocking {
         val raw = MutableStateFlow(648f)
@@ -30,7 +33,7 @@ class H4ClockBoundsFlowTest {
     @Test fun downstreamFailureIsNotRetried() = runBlocking {
         val combined = H4ClockBoundsFlow.combineInputs(requireNotNull(javaClass.classLoader),
             MutableStateFlow(648f), MutableStateFlow(769f), MutableStateFlow(true)) { k, _, _ -> k } as Flow<Float>
-        val expected = IllegalStateException("downstream")
+        val expected = DownstreamFailure(Any())
         var calls = 0
         try {
             combined.collect { calls++; throw expected }
