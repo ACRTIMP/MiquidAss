@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class H4AnchorPolicyTest {
+    @Test fun independentClockMinimumProtectsRootAndLocalConsumers() {
+        val source = H4AnchorPolicy.resolveSpace(648f, 1878f, true, 769f)!!
+        assertEquals(769f, source.top, 0f)
+        assertEquals(719, H4AnchorPolicy.localTop(source, 50))
+        val position = H4PositionPolicy.decide(H4PositionPolicy.Consumer.SCREEN,
+            source.top.toInt(), 0, 0, false, false)!!
+        assertEquals(0, (position.origin - position.target).toInt())
+        assertEquals(900f, H4AnchorPolicy.resolveSpace(900f, 1878f, true, 769f)!!.top, 0f)
+        // A C-only change must invalidate the preceding Shared publication even if K is unchanged.
+        val published = H4AnchorPolicy.sharedPublication(true, source, 50, source.copy(top = 719f))!!
+        val changed = H4AnchorPolicy.resolveSpace(648f, 1878f, true, 800f)!!
+        assertNull(H4AnchorPolicy.gestureTop(changed, published, 719))
+    }
+
+    @Test fun otherTemplatesIgnoreClockMinimumAndInvalidTargetsKeepHost() {
+        assertEquals(H4AnchorPolicy.Space(648f, 1878f), H4AnchorPolicy.resolveSpace(648f, 1878f, false, Float.NaN))
+        for (minimum in listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY, 1878f, 2000f))
+            assertNull(H4AnchorPolicy.resolveSpace(648f, 1878f, true, minimum))
+        assertNull(H4AnchorPolicy.resolveSpace(0f, 1878f, true, 769f))
+    }
     @Test fun geometryRejectsInvalidAndUnreadyHostValues() {
         assertEquals(H4AnchorPolicy.Space(300f, 1300f), H4AnchorPolicy.space(300f, 1300f))
         assertNull(H4AnchorPolicy.space(0f, 100f))

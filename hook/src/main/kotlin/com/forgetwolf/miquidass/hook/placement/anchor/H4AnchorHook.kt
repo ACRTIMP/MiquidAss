@@ -23,6 +23,9 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
         val geometry: H4AnchorPolicy.SharedPublication,
     )
     private val sharedPublications = Collections.synchronizedMap(WeakHashMap<Any, SharedPublication>())
+    private val clockSpaces = Collections.synchronizedMap(WeakHashMap<Any, H4AnchorPolicy.Space>())
+    private fun clockRepository(vm: Any): Any = access.lazy(access.field(
+        access.lazy(access.field(vm, "keyguardRepository")), "clockNotifRepository"))
     private lateinit var localBounds: Constructor<*>
     private val reportedSkips = mutableSetOf<String>()
     @Synchronized private fun skip(reason: String): Selected? {
@@ -42,7 +45,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
     }
     private fun vmFromRefactor(refactor: Any): Any = vmFromStack(access.lazy(access.field(refactor, "nssl")))
     private fun mode(vm: Any) = (access.value(access.field(access.field(vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name
-    /** Shared root source. It does not authorize showing or substitute minClockBottom for K. */
+    /** Shared root source. All-in-One also preserves its independent minimum. */
     private fun readRootSpace(vm: Any, trace: H4ScreenTrace.Call?, prefix: String): H4AnchorPolicy.Space? {
         trace?.stage = "${prefix}selection.root"
         val repository = access.lazy(access.field(vm, "keyguardRepository"))
@@ -50,8 +53,14 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
         val bounds = access.value(access.value(access.field(keyguard, "notificationContainerBounds\$delegate")))
         val top = access.number(bounds, "top")
         val bottom = (access.value(access.call(repository, "getNotificationBottomOnKeyguard")) as Number).toFloat()
+        val clock = clockRepository(vm)
+        val allInOne = access.value(access.field(clock, "isAllInOneTemplate")) as Boolean
+        val minimum = if (allInOne) (access.value(access.field(clock, "allInOneMinClockBottom")) as Number).toFloat() else 0f
         trace?.put("${prefix}K", top); trace?.put("${prefix}B", bottom)
-        return H4AnchorPolicy.space(top, bottom).also {
+        trace?.put("${prefix}C", minimum); trace?.put("${prefix}allInOne", allInOne)
+        val space = H4AnchorPolicy.resolveSpace(top, bottom, allInOne, minimum)
+        // SCREEN/CONTENT must also reject C-only changes until the producer has resolved them.
+        return space?.takeIf { !allInOne || clockSpaces[vm] == it }.also {
             trace?.put(if (prefix == "probe") "probeSpaceValid" else "${prefix}spaceValid", it != null)
         }
     }
@@ -152,6 +161,8 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             "com.android.systemui.statusbar.notification.stack.ui.viewmodel.SharedNotificationContainerViewModel")
         val calculatedTop = loader.loadClass("com.miui.systemui.notification.domain.interactor.NotificationStackingInteractor")
             .getDeclaredMethod("calculateKeyguardNotifTop", floatType, floatType, floatType)
+        val boundsFactory = loader.loadClass("com.miui.systemui.notification.view.viewmodel.NotificationContainerBoundsViewModel\$\$ExternalSyntheticLambda0")
+        val clockFlow = H4ClockBoundsFlow(loader)
         val installed = engine.transaction("placement.h4-anchor") {
             after(sharedTransform.getDeclaredMethod("invokeSuspend", Any::class.java), "shared-publication") { chain, original ->
                 val producer = requireNotNull(chain.thisObject)
@@ -172,19 +183,35 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                 stateFeedback?.inputsPublished(vm)
                 original
             }
-            // Use the existing host combine/stateIn and its captured inputs. Do not publish a second Flow.
-            after(producerType.getDeclaredMethod("invokeSuspend", Any::class.java), "bounds-source") { chain, original ->
-                val producer = requireNotNull(chain.thisObject)
-                val boundsVm = access.field(producer, "this\$0")
-                val vm = access.lazy(access.field(boundsVm, "notifContainerViewModel"))
-                val placeholder = access.field(producer, "L\$0")
-                val space = if (mode(vm) in setOf("LIST", "STACK", "NUMBER"))
-                    H4AnchorPolicy.producerSpace(access.field(producer, "Z\$0") == true,
-                        access.number(placeholder, "top"), (access.field(producer, "I\$0") as Number).toFloat()) else null
-                stateFeedback?.inputsPublished(vm)
-                if (space == null || original == null) original else
-                    constructBounds.newInstance(space.top, space.bottom, access.field(original, "isAnimated"))
-            }
+            clockFlow.install(this, boundsFactory, inputs = { factory ->
+                val boundsVm = access.field(factory, "f\$2")
+                val clock = clockRepository(access.lazy(access.field(boundsVm, "notifContainerViewModel")))
+                Triple(access.field(clock, "allInOneMinClockBottom"), access.field(clock, "isAllInOneTemplate"),
+                    access.field(boundsVm, "scope"))
+            }, transform = { factory, original, _, _ ->
+                val vm = access.lazy(access.field(access.field(factory, "f\$2"), "notifContainerViewModel"))
+                try {
+                    val repository = access.lazy(access.field(vm, "keyguardRepository"))
+                    val keyguard = access.lazy(access.field(repository, "keyguardInteractor"))
+                    val placeholder = access.value(access.value(access.field(keyguard, "notificationContainerBounds\$delegate")))
+                    val clock = clockRepository(vm)
+                    // Combine events request recomputation; an old tuple must not restore an old clock.
+                    val allInOne = access.value(access.field(clock, "isAllInOneTemplate")) as Boolean
+                    val minimum = (access.value(access.field(clock, "allInOneMinClockBottom")) as Number).toFloat()
+                    val space = if (access.value(access.call(vm, "isShowingKeyguardNotification")) == true &&
+                        mode(vm) in setOf("LIST", "STACK", "NUMBER"))
+                        H4AnchorPolicy.resolveSpace(access.number(placeholder, "top"),
+                            access.number(original, "bottom"), allInOne, minimum) else null
+                    if (space == null) { clockSpaces.remove(vm); original } else {
+                        clockSpaces[vm] = space
+                        constructBounds.newInstance(space.top, space.bottom, access.field(original, "isAnimated"))
+                    }
+                } catch (error: Exception) {
+                    clockSpaces.remove(vm); engine.failure("h4-anchor.clock-bounds", error); original
+                } catch (error: LinkageError) {
+                    clockSpaces.remove(vm); engine.failure("h4-anchor.clock-bounds-link", error); original
+                }
+            })
             if (diagnosticsEnabled) {
                 val capacity = loader.loadClass("com.android.systemui.statusbar.notification.stack.ui.viewbinder.SharedNotificationContainerBinder\$\$ExternalSyntheticLambda0")
                 after(capacity.getDeclaredMethod("invoke", Any::class.java, Any::class.java), "native-capacity-result") { chain, original ->
@@ -209,7 +236,10 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                     current.owner.stillSelected()) candidate else original
             }
             report("geometry-installed source=host-bounds-producer publicationGate=false capacity=H4 compact=H4 content=H4 stacking=H4 range=H4 padding=H4 capacitySpace=H4 modes=LIST,STACK,NUMBER legacyAFW=false")
-        } ?: return null
+        }?.let { handle -> AutoCloseable {
+            clockFlow.close()
+            try { handle.close() } finally { clockSpaces.clear() }
+        } } ?: run { clockFlow.close(); clockSpaces.clear(); return null }
         val feedback = H4StateFeedbackAdapter(engine, access) { selected(it)?.owner }
         val feedbackHooks = try { feedback.install(loader) }
             catch (error: Exception) { engine.failure("h4-anchor.feedback", error); null }

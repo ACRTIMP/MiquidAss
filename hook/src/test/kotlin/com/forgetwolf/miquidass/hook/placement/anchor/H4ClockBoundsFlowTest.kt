@@ -1,0 +1,41 @@
+package com.forgetwolf.miquidass.hook.placement.anchor
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class H4ClockBoundsFlowTest {
+    @Suppress("UNCHECKED_CAST")
+    @Test fun minimumAndTemplateChangesPublishWithoutPlaceholderChange() = runBlocking {
+        val raw = MutableStateFlow(648f)
+        val minimum = MutableStateFlow(769f)
+        val template = MutableStateFlow(true)
+        val combined = H4ClockBoundsFlow.combineInputs(requireNotNull(javaClass.classLoader), raw, minimum, template) { k, c, eligible ->
+            H4AnchorPolicy.resolveSpace(k as Float, 1878f, eligible, c)!!.top
+        } as Flow<Float>
+        val results = Channel<Float>(Channel.UNLIMITED)
+        val job = launch { combined.collect { results.send(it) } }
+        try {
+            assertEquals(769f, withTimeout(3000) { results.receive() }, 0f)
+            minimum.value = 800f
+            assertEquals(800f, withTimeout(3000) { results.receive() }, 0f)
+            template.value = false
+            assertEquals(648f, withTimeout(3000) { results.receive() }, 0f)
+        } finally { job.cancelAndJoin(); results.close() }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test fun downstreamFailureIsNotRetried() = runBlocking {
+        val combined = H4ClockBoundsFlow.combineInputs(requireNotNull(javaClass.classLoader),
+            MutableStateFlow(648f), MutableStateFlow(769f), MutableStateFlow(true)) { k, _, _ -> k } as Flow<Float>
+        val expected = IllegalStateException("downstream")
+        var calls = 0
+        try {
+            combined.collect { calls++; throw expected }
+            fail("Expected downstream failure")
+        } catch (actual: IllegalStateException) { assertSame(expected, actual) }
+        assertEquals(1, calls)
+    }
+}

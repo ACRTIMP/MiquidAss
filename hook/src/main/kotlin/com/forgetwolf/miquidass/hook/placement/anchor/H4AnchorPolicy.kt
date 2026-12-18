@@ -15,6 +15,14 @@ internal object H4AnchorPolicy {
     fun producerSpace(showing: Boolean, clockTop: Float, bottom: Float): Space? =
         if (showing) space(clockTop, bottom) else null
 
+    /** Only the independent All-in-One minimum may constrain the placeholder top. */
+    fun resolveSpace(clockTop: Float, bottom: Float, allInOne: Boolean, minimum: Float): Space? {
+        val raw = space(clockTop, bottom) ?: return null
+        if (!allInOne) return raw
+        if (!minimum.isFinite() || minimum <= 0f) return null
+        return space(maxOf(clockTop, minimum), bottom)
+    }
+
     /** The inspected Shared transform subtracts its current paddingTopDimen, not scrim or a fixed dp. */
     fun localTop(space: Space, paddingTopDimen: Int): Int? {
         val top = space.top - paddingTopDimen.toFloat()
