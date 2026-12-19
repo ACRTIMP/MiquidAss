@@ -66,7 +66,8 @@ internal class H4PositionConsumerAdapter(
         }
 
         fun position(vm: Any, refactor: Any, kind: H4PositionPolicy.Consumer, preserve: Boolean,
-                     animationOwner: Boolean = false, contentTarget: Float? = null): H4PositionPolicy.Position? {
+                     animationOwner: Boolean = false, hostTarget: Float? = null,
+                     fullAodScreenOff: Boolean = false): H4PositionPolicy.Position? {
             val trace = scope.observation?.takeIf { it.screen == true }
             trace?.put("positionEntered", true)
             trace?.stage = "selection"
@@ -101,7 +102,8 @@ internal class H4PositionConsumerAdapter(
             val bottom = access.number(ambient, "mOverScrollBottomAmount")
             val fraction = access.number(ambient, "mFractionToShade")
             val bypass = access.call(access.field(ambient, "mBypassController"), "getBypassEnabled") == true
-            val busy = H4PositionPolicy.blocked(kind, dragging, flinging, bottom > 0f, fraction != 0f, bypass)
+            val busy = H4PositionPolicy.blocked(kind, dragging, flinging, bottom > 0f, fraction != 0f, bypass,
+                fullAodScreenOff)
             trace?.put("dragging", dragging); trace?.put("flinging", flinging)
             trace?.put("bottomOS", bottom); trace?.put("fraction", fraction); trace?.put("bypass", bypass)
             if (kind == H4PositionPolicy.Consumer.SCREEN)
@@ -121,8 +123,12 @@ internal class H4PositionConsumerAdapter(
                 (access.call(owner.stack, "getChildrenToRemoveAnimated") as Collection<*>).isEmpty() &&
                     (access.call(refactor, "getChildrenToAddAnimated") as Collection<*>).isEmpty() else false
             trace?.stage = "decide"
-            val coordinateOnly = kind == H4PositionPolicy.Consumer.CONTENT && !animationOwner && busy && contentTarget != null
-            val result = (if (coordinateOnly) H4PositionPolicy.busyContent(top, requireNotNull(contentTarget))
+            // DIRECT must not leak the native bottom origin into a top-anchored stack while
+            // a gesture is busy. Preserve its host target; shade/bypass still own their exit.
+            val coordinateOnly = !animationOwner && busy && hostTarget != null &&
+                (kind == H4PositionPolicy.Consumer.CONTENT ||
+                    (kind == H4PositionPolicy.Consumer.DIRECT && fraction == 0f && !bypass))
+            val result = (if (coordinateOnly) H4PositionPolicy.coordinateOnly(top, requireNotNull(hostTarget))
                 else H4PositionPolicy.decide(kind, top, own, range, membersStable, busy)) ?: run {
                 trace?.reject(if (busy) "busy" else if (top < 0 || range < 0) "position-values" else "arithmetic")
                 return null
@@ -133,11 +139,12 @@ internal class H4PositionConsumerAdapter(
             if ((access.call(owner.stack, "getOwnScrollY") as Number).toInt() != own) {
                 trace?.reject("recheck.own"); return null
             }
-            if (kind == H4PositionPolicy.Consumer.CONTENT && !animationOwner &&
+            if (!animationOwner &&
                 (coordinateOnly || (membersStable && result.desiredOwn != own))) {
                 contentReport("decision=${if (coordinateOnly) "coordinate-only" else "browse-clamped"} " +
+                    "consumer=$kind " +
                     "vm=${System.identityHashCode(vm)} stack=${System.identityHashCode(owner.stack)} " +
-                    "input=$contentTarget origin=${result.origin} target=${result.target} " +
+                    "input=$hostTarget origin=${result.origin} target=${result.target} " +
                     "own=$own desired=${result.desiredOwn} range=$range " +
                     "dragging=$dragging flinging=$flinging bottomOS=$bottom fraction=$fraction bypass=$bypass")
             }
@@ -185,7 +192,8 @@ internal class H4PositionConsumerAdapter(
                         else -> null
                     }
                     val decision = if (kind != null && H4PositionPolicy.validTarget(originalTarget))
-                        position(vm, refactor, kind, false, animationOwner = id == 2) else null
+                        position(vm, refactor, kind, false, animationOwner = id == 2,
+                            hostTarget = originalTarget, fullAodScreenOff = fullAodScreenOn == false) else null
                     if (kind == null) diagnostic?.reject("unadapted-kind")
                     else if (!H4PositionPolicy.validTarget(originalTarget)) diagnostic?.reject("invalid-target")
                     if (decision != null) diagnostic?.reject("pass")
@@ -259,7 +267,7 @@ internal class H4PositionConsumerAdapter(
                 } else false
                 val decision = if (fullAod || H4PositionPolicy.validTarget(originalTarget))
                     position(vm, refactor, H4PositionPolicy.Consumer.CONTENT, preserve = countsStable,
-                        animationOwner = fullAod, contentTarget = if (fullAod) null else originalTarget) else null
+                        animationOwner = fullAod, hostTarget = if (fullAod) null else originalTarget) else null
                 val arguments = if (decision != null && !fullAod) arrayOf<Any?>(pairWithTarget(input, decision.target)) else null
                 if (decision != null) scope.select(H4ConsumerScope.Frame(vm, refactor, decision, fullAod))
                 ArgumentScope(arguments, Unit)

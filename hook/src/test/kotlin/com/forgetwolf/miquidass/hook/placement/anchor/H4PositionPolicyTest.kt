@@ -9,6 +9,47 @@ class H4PositionPolicyTest {
     private fun screen(p: H4PositionPolicy.Position, start: Int) =
         start + ((p.origin.toFloat() - start.toFloat()) - p.target).toInt()
 
+    @Test fun fullAodOffHandsGestureToScreenAnimationWithoutOpeningOtherOwners() {
+        for (dragging in listOf(false, true)) for (bottom in listOf(false, true)) {
+            assertFalse(H4PositionPolicy.blocked(H4PositionPolicy.Consumer.SCREEN,
+                dragging, true, bottom, false, false, fullAodScreenOff = true))
+            assertTrue(H4PositionPolicy.blocked(H4PositionPolicy.Consumer.SCREEN,
+                dragging, false, bottom, true, false, fullAodScreenOff = true))
+            assertTrue(H4PositionPolicy.blocked(H4PositionPolicy.Consumer.SCREEN,
+                dragging, false, bottom, false, true, fullAodScreenOff = true))
+            assertEquals(dragging || bottom, H4PositionPolicy.blocked(H4PositionPolicy.Consumer.SCREEN,
+                dragging, false, bottom, false, false, fullAodScreenOff = false))
+        }
+        for (kind in listOf(H4PositionPolicy.Consumer.DIRECT, H4PositionPolicy.Consumer.CONTENT)) {
+            assertTrue(H4PositionPolicy.blocked(kind, true, false, true, false, false,
+                fullAodScreenOff = true))
+        }
+    }
+
+    @Test fun heldScreenOffPairsEveryStartToZeroIncludingObservedSplitCoordinates() {
+        val oldNativeOrigin = 1859
+        val oldNativeTarget = 1577.5988f
+        assertEquals(281, (oldNativeOrigin - oldNativeTarget).toInt())
+        for (own in listOf(-355, 0, 281, 473, 900)) {
+            val busy = H4PositionPolicy.blocked(H4PositionPolicy.Consumer.SCREEN,
+                true, false, true, false, false, fullAodScreenOff = true)
+            val p = H4PositionPolicy.decide(H4PositionPolicy.Consumer.SCREEN,
+                769, own, 0, false, busy)!!
+            assertEquals(769, p.origin)
+            assertEquals(769f, p.target, 0f)
+            assertEquals(0, screen(p, own))
+        }
+    }
+
+    @Test fun busyDirectKeepsHostTargetInsteadOfResettingBrowseToZero() {
+        for (hostTarget in listOf(896f, 769f, 641.75f, 296f)) {
+            val p = H4PositionPolicy.coordinateOnly(769, hostTarget)!!
+            assertEquals(hostTarget, p.target, 0f)
+            assertEquals((769f - hostTarget).toInt(), direct(p))
+            assertNotEquals((1859f - hostTarget).toInt(), direct(p))
+        }
+    }
+
     @Test fun onlyFullAodScreenSelectsQualificationWithoutShowingGate() {
         for (screenOn in listOf(false, true)) {
             val full = H4PositionPolicy.screenConsumer(true, screenOn)!!
@@ -75,7 +116,7 @@ class H4PositionPolicyTest {
         for (top in listOf(251, 413, 902)) {
             for (own in listOf(-80, 0, 127, 1000)) {
                 val target = top.toFloat() - own
-                val p = H4PositionPolicy.busyContent(top, target)!!
+                val p = H4PositionPolicy.coordinateOnly(top, target)!!
                 assertEquals(target, p.target, 0f)
                 assertEquals(own, direct(p))
             }
@@ -88,19 +129,19 @@ class H4PositionPolicyTest {
             assertTrue(busy)
             assertNull(H4PositionPolicy.decide(kind, 413, 127, 500, true, busy))
         }
-        // Only the ordinary CONTENT adapter explicitly selects coordinate-only pairing.
-        val paired = H4PositionPolicy.busyContent(413, 286f)!!
+        // Ordinary busy consumers can separately select coordinate-only pairing.
+        val paired = H4PositionPolicy.coordinateOnly(413, 286f)!!
         assertEquals(127, direct(paired))
     }
 
     @Test fun busyContentKeepsFractionalHostTargetAndRejectsInvalidArithmetic() {
-        val p = H4PositionPolicy.busyContent(413, 285.75f)!!
+        val p = H4PositionPolicy.coordinateOnly(413, 285.75f)!!
         assertEquals(285.75f, p.target, 0f)
         assertEquals(127, direct(p))
         for (invalid in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.MAX_VALUE))
-            assertNull(H4PositionPolicy.busyContent(413, invalid))
-        assertNull(H4PositionPolicy.busyContent(-1, 0f))
-        assertNull(H4PositionPolicy.busyContent(Int.MAX_VALUE, -1f))
+            assertNull(H4PositionPolicy.coordinateOnly(413, invalid))
+        assertNull(H4PositionPolicy.coordinateOnly(-1, 0f))
+        assertNull(H4PositionPolicy.coordinateOnly(Int.MAX_VALUE, -1f))
     }
 
     @Test fun shrinkingContentRetainsTheNearestLegalEdgeIncludingEmptyRange() {

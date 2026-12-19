@@ -15,8 +15,10 @@ internal object H4PositionPolicy {
 
     /** A screen transition owns its Folme animation; panel flinging is not a browse gesture. */
     fun blocked(consumer: Consumer, dragging: Boolean, flinging: Boolean,
-                bottomOverscroll: Boolean, shadeTransition: Boolean, bypass: Boolean): Boolean =
-        dragging || bottomOverscroll || shadeTransition || bypass ||
+                bottomOverscroll: Boolean, shadeTransition: Boolean, bypass: Boolean,
+                fullAodScreenOff: Boolean = false): Boolean =
+        ((dragging || bottomOverscroll) && !(consumer == Consumer.SCREEN && fullAodScreenOff)) ||
+            shadeTransition || bypass ||
             (flinging && consumer != Consumer.SCREEN)
 
     fun decide(consumer: Consumer, top: Int, own: Int, range: Int,
@@ -33,10 +35,10 @@ internal object H4PositionPolicy {
         return Position(top, target, desired)
     }
 
-    /** Busy CONTENT still consumes origin-target. Keep the host target decision,
+    /** Busy consumers still consume origin-target. Keep the host target decision,
      * but do not revert just its origin to the bottom-anchored coordinate system.
      * This neither clamps gesture offsets nor chooses a new animation endpoint. */
-    fun busyContent(top: Int, hostTarget: Float): Position? {
+    fun coordinateOnly(top: Int, hostTarget: Float): Position? {
         if (top < 0 || !validTarget(hostTarget)) return null
         val delta = top.toFloat() - hostTarget
         if (!delta.isFinite() || delta.toDouble() < Int.MIN_VALUE.toDouble() ||
