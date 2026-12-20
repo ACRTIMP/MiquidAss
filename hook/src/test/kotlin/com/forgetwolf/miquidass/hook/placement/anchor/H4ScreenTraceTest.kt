@@ -62,4 +62,16 @@ class H4ScreenTraceTest {
         trace.finish(call, true)
         assertEquals(0, reads)
     }
+    @Test fun fullAodContentIsRecordedWithoutClaimingScreenOwnership() {
+        val lines = mutableListOf<String>()
+        val trace = H4ScreenTrace(sink = lines::add)
+        trace.finish(trace.begin().apply { screen = false }, true)
+        assertTrue(lines.isEmpty())
+        val content = trace.begin().apply { screen = false; protocol = "full-aod-content" }
+        trace.finish(content, true)
+        assertFalse(content.screen!!)
+        assertTrue(lines.single().contains("callback=full-aod-content"))
+        assertTrue(lines.single().contains("hostCompleted=true"))
+    }
+
 }

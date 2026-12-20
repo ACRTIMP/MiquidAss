@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal class H4ScreenTrace(private val limit: Int = 256, private val sink: (String) -> Unit) {
     internal class Call(val id: Long, private val capture: Boolean) {
         var screen: Boolean? = null
+        var protocol: String? = null
         var stage = "callback"
         private val fields = linkedMapOf<String, Any?>()
         fun put(key: String, value: Any?) { if (capture) fields[key] = value }
@@ -30,8 +31,8 @@ internal class H4ScreenTrace(private val limit: Int = 256, private val sink: (St
     /** Finish the explicit observation, never a parent's implicit thread-local frame. */
     fun finish(call: Call?, completed: Boolean) {
         if (call == null) return
-        if (call.screen == false) return
-        call.put("callback", if (call.screen == true) "screen" else "unclassified")
+        if (call.screen == false && call.protocol == null) return
+        call.put("callback", call.protocol ?: if (call.screen == true) "screen" else "unclassified")
         call.put("hostCompleted", completed)
         val index = records.incrementAndGet()
         if (index <= limit) deliver(call.line())

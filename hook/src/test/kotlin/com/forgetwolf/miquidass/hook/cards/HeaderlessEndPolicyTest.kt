@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HeaderlessEndPolicyTest {
+    @Test fun progressOnlyUsesItsOwnInsetAndPreservesImageReservation() {
+        val progress = listOf(HeaderlessEndPolicy.Branch(32, 360))
+        assertEquals(98, HeaderlessEndPolicy.margin(0, 130, progress))
+        assertEquals(220, HeaderlessEndPolicy.margin(220, 130, progress))
+    }
+
+    @Test fun simultaneousBranchesShareTheLargestConstraintRatherThanAddingIt() {
+        assertEquals(98, HeaderlessEndPolicy.margin(0, 130, listOf(
+            HeaderlessEndPolicy.Branch(40, 360), HeaderlessEndPolicy.Branch(32, 380))))
+    }
+
+    @Test fun sharedMarginMustFitEveryActiveBranch() {
+        assertNull(HeaderlessEndPolicy.margin(0, 130, listOf(
+            HeaderlessEndPolicy.Branch(100, 80), HeaderlessEndPolicy.Branch(0, 300))))
+        assertNull(HeaderlessEndPolicy.margin(0, 130, emptyList()))
+        assertNull(HeaderlessEndPolicy.margin(0, 130, listOf(HeaderlessEndPolicy.Branch(-1, 300))))
+    }
+
     @Test fun existingImageReservationIsNotAddedToButtonSpace() {
         assertEquals(220, HeaderlessEndPolicy.margin(220, 130, 40, 400))
         assertEquals(90, HeaderlessEndPolicy.margin(0, 130, 40, 400))

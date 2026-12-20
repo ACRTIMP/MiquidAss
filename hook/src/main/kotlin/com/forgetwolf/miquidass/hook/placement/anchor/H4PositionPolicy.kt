@@ -2,7 +2,7 @@ package com.forgetwolf.miquidass.hook.placement.anchor
 
 /** Actual H4 consumer protocols. None of these resets a negative animation start like updateTop. */
 internal object H4PositionPolicy {
-    enum class Consumer { DIRECT, SCREEN, CONTENT }
+    enum class Consumer { DIRECT, SCREEN, CONTENT, FULL_AOD_CONTENT }
     data class Position(val origin: Int, val target: Float, val desiredOwn: Int)
 
     // NORMAL/LINKAGE screen-off does not submit origin-target as raw own; keep that host path.
@@ -10,16 +10,19 @@ internal object H4PositionPolicy {
         if (fullAod) Consumer.SCREEN else if (screenOn) Consumer.DIRECT else null
 
     fun qualification(consumer: Consumer): H4AnchorPolicy.Qualification =
-        if (consumer == Consumer.SCREEN) H4AnchorPolicy.Qualification.FULL_AOD_SCREEN
-        else H4AnchorPolicy.Qualification.ORDINARY
+        when (consumer) {
+            Consumer.SCREEN -> H4AnchorPolicy.Qualification.FULL_AOD_SCREEN
+            Consumer.FULL_AOD_CONTENT -> H4AnchorPolicy.Qualification.FULL_AOD_CONTENT
+            else -> H4AnchorPolicy.Qualification.ORDINARY
+        }
 
     /** A screen transition owns its Folme animation; panel flinging is not a browse gesture. */
     fun blocked(consumer: Consumer, dragging: Boolean, flinging: Boolean,
                 bottomOverscroll: Boolean, shadeTransition: Boolean, bypass: Boolean,
                 fullAodScreenOff: Boolean = false): Boolean =
-        ((dragging || bottomOverscroll) && !(consumer == Consumer.SCREEN && fullAodScreenOff)) ||
+        ((dragging || bottomOverscroll) && !(consumer == Consumer.FULL_AOD_CONTENT || (consumer == Consumer.SCREEN && fullAodScreenOff))) ||
             shadeTransition || bypass ||
-            (flinging && consumer != Consumer.SCREEN)
+            (flinging && consumer != Consumer.SCREEN && consumer != Consumer.FULL_AOD_CONTENT)
 
     fun decide(consumer: Consumer, top: Int, own: Int, range: Int,
                preserveBrowse: Boolean, busy: Boolean): Position? {

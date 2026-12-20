@@ -41,6 +41,17 @@ internal class H4PositionConsumerAdapter(
         val prefix = "com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder"
         val binder = loader.loadClass("$prefix\$\$ExternalSyntheticLambda9")
         val content = loader.loadClass("$prefix\$\$ExternalSyntheticLambda16")
+        // Critical FULL content ownership fields are preflighted before installing any hooks.
+        check(content.getDeclaredField("f\$0").type == vmType)
+        check(content.getDeclaredField("f\$1").type == loader.loadClass("kotlin.jvm.internal.Ref\$BooleanRef"))
+        val refactorType = loader.loadClass("com.miui.systemui.notification.view.NotificationContainerRefactorImpl")
+        check(content.getDeclaredField("f\$2").type == refactorType)
+        val animatorType = loader.loadClass("com.miui.systemui.notification.view.animator.NotificationScreenOnOffAnimator")
+        val lazyType = loader.loadClass("dagger.Lazy")
+        check(vmType.getDeclaredField("notificationScreenOnOffAnimator").type == lazyType)
+        check(animatorType.getDeclaredField("containerViewModel").type == lazyType)
+        check(animatorType.getDeclaredField("layout").type == lazyType)
+        check(refactorType.getDeclaredField("nssl").type == lazyType)
         val classId = binder.getDeclaredField("\$r8\$classId").apply { isAccessible = true }
         val pair = loader.loadClass("kotlin.Pair").getDeclaredConstructor(Any::class.java, Any::class.java)
         fun pairWithTarget(original: Any, target: Float): Any =
@@ -68,7 +79,7 @@ internal class H4PositionConsumerAdapter(
         fun position(vm: Any, refactor: Any, kind: H4PositionPolicy.Consumer, preserve: Boolean,
                      animationOwner: Boolean = false, hostTarget: Float? = null,
                      fullAodScreenOff: Boolean = false): H4PositionPolicy.Position? {
-            val trace = scope.observation?.takeIf { it.screen == true }
+            val trace = scope.observation?.takeIf { it.screen == true || it.protocol == "full-aod-content" }
             trace?.put("positionEntered", true)
             trace?.stage = "selection"
             val owner = select(vm, kind, trace) ?: run {
@@ -81,6 +92,10 @@ internal class H4PositionConsumerAdapter(
             trace?.probe { trace.put("paddingBefore", (access.call(owner.stack, "getTopPadding") as Number).toInt()) }
             if (owner.refactor !== refactor || access.lazy(access.field(refactor, "nssl")) !== owner.stack) {
                 trace?.reject("owner.refactor-stack"); return null
+            }
+            if (kind == H4PositionPolicy.Consumer.FULL_AOD_CONTENT &&
+                access.call(owner.stack, "isAttachedToWindow") != true) {
+                trace?.reject("owner.detached"); return null
             }
             trace?.stage = "owner.injector"
             val injector = access.field(access.call(owner.stack, "getNsslInjector"), "nsslControllerInjector")
@@ -257,6 +272,15 @@ internal class H4PositionConsumerAdapter(
                 val refactor = access.field(self, "f\$2")
                 val fullAod = access.call(vm, "isFullAodEnabled") == true &&
                     access.value(access.call(access.field(vm, "notificationInteractor"), "isInFullAod")) == true
+                if (fullAod && diagnosticsEnabled) {
+                    val diagnostic = screenTrace.begin()
+                    diagnostic.screen = false
+                    diagnostic.protocol = "full-aod-content"
+                    scope.observe(diagnostic)
+                    diagnostic.put("vm", System.identityHashCode(vm))
+                    diagnostic.put("refactor", System.identityHashCode(refactor))
+                    diagnostic.put("fullBranch", true)
+                }
                 val input = requireNotNull(chain.getArg(0))
                 val originalTarget = (access.call(input, "getFirst") as Number).toFloat()
                 val countsStable = if (!fullAod) {
@@ -265,29 +289,48 @@ internal class H4PositionConsumerAdapter(
                     val fresh = access.call(samples, "getSecond")
                     listOf("normalNotifCount", "focusNotifCount").all { access.field(old, it) == access.field(fresh, it) }
                 } else false
-                val decision = if (fullAod || H4PositionPolicy.validTarget(originalTarget))
-                    position(vm, refactor, H4PositionPolicy.Consumer.CONTENT, preserve = countsStable,
+                val kind = if (fullAod) H4PositionPolicy.Consumer.FULL_AOD_CONTENT else H4PositionPolicy.Consumer.CONTENT
+                val owner = if (fullAod) select(vm, kind, scope.observation) else null
+                val animator = if (fullAod) access.lazy(access.field(vm, "notificationScreenOnOffAnimator")) else null
+                val decision = if ((!fullAod || owner != null) && (fullAod || H4PositionPolicy.validTarget(originalTarget)))
+                    position(vm, refactor, kind, preserve = countsStable,
                         animationOwner = fullAod, hostTarget = if (fullAod) null else originalTarget) else null
                 val arguments = if (decision != null && !fullAod) arrayOf<Any?>(pairWithTarget(input, decision.target)) else null
-                if (decision != null) scope.select(H4ConsumerScope.Frame(vm, refactor, decision, fullAod))
+                if (decision != null) {
+                    val frame = H4ConsumerScope.Frame(vm, refactor, decision, fullAod)
+                    if (!fullAod) scope.select(frame) else scope.prepare(frame) {
+                        // This runs after the unique internal strategy result, before either value is committed.
+                        val valid = owner!!.stillSelected() && owner.refactor === refactor &&
+                            access.lazy(access.field(refactor, "nssl")) === owner.stack &&
+                            access.lazy(access.field(vm, "notificationScreenOnOffAnimator")) === animator &&
+                            access.call(vm, "isFullAodEnabled") == true &&
+                            access.value(access.call(access.field(vm, "notificationInteractor"), "isInFullAod")) == true &&
+                            position(vm, refactor, kind, false, animationOwner = true) == decision
+                        scope.observation?.put("commitRecheck", valid)
+                        valid
+                    }
+                }
                 ArgumentScope(arguments, Unit)
             }, leave = { _, _, completed -> finishInvocation(null, completed) })
 
             after(vmType.getDeclaredMethod("switchStackStatus", info), "internal-content-target") { chain, original ->
-                val frame = scope.current(requireNotNull(chain.thisObject))
-                if (frame?.internalContentTarget != true) original else {
-                    val target = (original as? Number)?.toFloat()
-                    if (target == null || !H4PositionPolicy.validTarget(target)) {
-                        scope.reject() // No target was adapted, so the following origin must stay native too.
-                        original
-                    } else frame.position.target
+                val vm = requireNotNull(chain.thisObject)
+                val target = (original as? Number)?.toFloat()
+                scope.observation?.takeIf { it.protocol == "full-aod-content" }?.let {
+                    it.put("nativeTarget", target)
+                    if (target == null || !H4PositionPolicy.validTarget(target)) it.reject("invalid-internal-target")
+                }
+                val frame = scope.commitInternal(vm, target)
+                if (frame == null) original else {
+                    scope.observation?.put("committedTarget", frame.position.target)
+                    frame.position.target
                 }
             }
             after(vmType.getDeclaredMethod("positionWithoutMinScrollRange", Float::class.javaPrimitiveType!!), "paired-origin") { chain, original ->
                 val vm = requireNotNull(chain.thisObject)
                 if (scope.active) {
                     val paired = scope.current(vm)?.position?.origin?.toFloat()
-                    scope.observation?.takeIf { it.screen == true }?.let {
+                    scope.observation?.takeIf { it.screen == true || it.protocol == "full-aod-content" }?.let {
                         it.put("actualOrigin", paired ?: original)
                         it.put("originSource", if (paired != null) "paired" else "host")
                     }

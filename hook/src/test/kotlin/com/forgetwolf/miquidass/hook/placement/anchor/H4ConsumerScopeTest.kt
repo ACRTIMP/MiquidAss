@@ -70,4 +70,57 @@ class H4ConsumerScopeTest {
         assertTrue(scope.active)
         scope.exit()
     }
+    @Test fun internalPreparationDoesNotPublishOriginUntilValidStrategyCommit() {
+        val scope = H4ConsumerScope<Unit>(); val vm = Any()
+        val frame = H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.Position(769, 769f, 0), true)
+        scope.enter(); scope.prepare(frame) { true }
+        assertNull(scope.current(vm))
+        assertNull(scope.commitInternal(Any(), 1859f))
+        assertNull(scope.current(vm))
+        assertSame(frame, scope.commitInternal(vm, 1859f))
+        assertSame(frame, scope.current(vm))
+        assertNull(scope.commitInternal(vm, 1800f))
+        assertSame(frame, scope.current(vm))
+        scope.exit(); assertFalse(scope.active)
+    }
+
+    @Test fun invalidStrategyCannotReachOwnershipValidationOrPublishCoordinates() {
+        for (native in listOf(null, Float.NaN, Float.POSITIVE_INFINITY, Float.MAX_VALUE)) {
+            val scope = H4ConsumerScope<Unit>(); val vm = Any(); var reads = 0
+            scope.enter()
+            scope.prepare(H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.Position(300, 300f, 0), true)) {
+                reads++; true
+            }
+            assertNull(scope.commitInternal(vm, native))
+            assertEquals(0, reads)
+            assertNull(scope.current(vm))
+            scope.exit()
+        }
+    }
+
+    @Test fun validStrategyCannotPublishCoordinatesAfterOwnerChanges() {
+        val scope = H4ConsumerScope<Unit>(); val vm = Any(); var reads = 0
+        scope.enter()
+        scope.prepare(H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.Position(300, 300f, 0), true)) {
+            reads++; false
+        }
+        assertNull(scope.commitInternal(vm, 500f))
+        assertEquals(1, reads)
+        assertNull(scope.current(vm))
+        scope.exit()
+    }
+
+    @Test fun nestedCallbackAndFailedRecheckCannotBorrowOrLeakPendingGeometry() {
+        val scope = H4ConsumerScope<Unit>(); val vm = Any()
+        val frame = H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.Position(300, 300f, 0), true)
+        scope.enter(); scope.prepare(frame) { true }
+        scope.enter(); assertNull(scope.commitInternal(vm, 500f)); scope.exit()
+        assertSame(frame, scope.commitInternal(vm, 500f))
+        scope.exit()
+        scope.enter(); scope.prepare(frame) { error("reentrant owner read") }
+        try { scope.commitInternal(vm, 500f); fail("recheck exception") } catch (_: IllegalStateException) { }
+        assertNull(scope.current(vm)); assertNull(scope.commitInternal(vm, 500f))
+        scope.exit()
+    }
+
 }

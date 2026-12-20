@@ -50,12 +50,15 @@ class H4PositionPolicyTest {
         }
     }
 
-    @Test fun onlyFullAodScreenSelectsQualificationWithoutShowingGate() {
+    @Test fun fullAodConsumersHaveExplicitQualificationWithoutShowingGate() {
         for (screenOn in listOf(false, true)) {
             val full = H4PositionPolicy.screenConsumer(true, screenOn)!!
             assertEquals(H4AnchorPolicy.Qualification.FULL_AOD_SCREEN, H4PositionPolicy.qualification(full))
             assertFalse(H4PositionPolicy.qualification(full).requiresShowing)
         }
+        assertEquals(H4AnchorPolicy.Qualification.FULL_AOD_CONTENT,
+            H4PositionPolicy.qualification(H4PositionPolicy.Consumer.FULL_AOD_CONTENT))
+        assertFalse(H4PositionPolicy.qualification(H4PositionPolicy.Consumer.FULL_AOD_CONTENT).requiresShowing)
         val normalWake = H4PositionPolicy.screenConsumer(false, true)!!
         assertEquals(H4AnchorPolicy.Qualification.ORDINARY, H4PositionPolicy.qualification(normalWake))
         assertTrue(H4PositionPolicy.qualification(normalWake).requiresShowing)
@@ -126,8 +129,13 @@ class H4PositionPolicyTest {
     @Test fun busyPairingDoesNotDisableGestureGatesForOtherProtocols() {
         for (kind in H4PositionPolicy.Consumer.entries) {
             val busy = H4PositionPolicy.blocked(kind, false, false, true, false, false)
-            assertTrue(busy)
-            assertNull(H4PositionPolicy.decide(kind, 413, 127, 500, true, busy))
+            if (kind == H4PositionPolicy.Consumer.FULL_AOD_CONTENT) {
+                assertFalse(busy)
+                assertEquals(0, direct(H4PositionPolicy.decide(kind, 413, 127, 500, true, busy)!!))
+            } else {
+                assertTrue(busy)
+                assertNull(H4PositionPolicy.decide(kind, 413, 127, 500, true, busy))
+            }
         }
         // Ordinary busy consumers can separately select coordinate-only pairing.
         val paired = H4PositionPolicy.coordinateOnly(413, 286f)!!
@@ -174,10 +182,12 @@ class H4PositionPolicyTest {
 
     @Test fun screenOwnsPanelAnimationButStillRespectsUserAndShadeOwnership() {
         for (kind in H4PositionPolicy.Consumer.entries) {
-            assertEquals(kind != H4PositionPolicy.Consumer.SCREEN,
+            assertEquals(kind != H4PositionPolicy.Consumer.SCREEN && kind != H4PositionPolicy.Consumer.FULL_AOD_CONTENT,
                 H4PositionPolicy.blocked(kind, false, true, false, false, false))
-            assertTrue(H4PositionPolicy.blocked(kind, true, false, false, false, false))
-            assertTrue(H4PositionPolicy.blocked(kind, false, false, true, false, false))
+            assertEquals(kind != H4PositionPolicy.Consumer.FULL_AOD_CONTENT,
+                H4PositionPolicy.blocked(kind, true, false, false, false, false))
+            assertEquals(kind != H4PositionPolicy.Consumer.FULL_AOD_CONTENT,
+                H4PositionPolicy.blocked(kind, false, false, true, false, false))
             assertTrue(H4PositionPolicy.blocked(kind, false, false, false, true, false))
             assertTrue(H4PositionPolicy.blocked(kind, false, false, false, false, true))
         }
@@ -196,4 +206,16 @@ class H4PositionPolicyTest {
         assertFalse(H4PositionPolicy.validTarget(Float.MAX_VALUE))
         assertNull(H4PositionPolicy.decide(H4PositionPolicy.Consumer.SCREEN, Int.MAX_VALUE, Int.MIN_VALUE, 0, false, false))
     }
+    @Test fun fullAodContentUsesDirectZeroEndpointDuringBothStaticAndMovingContentUpdates() {
+        val kind = H4PositionPolicy.Consumer.FULL_AOD_CONTENT
+        for (own in listOf(-355, 0, 374, 900)) {
+            val p = H4PositionPolicy.decide(kind, 769, own, 0, true,
+                H4PositionPolicy.blocked(kind, true, true, true, false, false))!!
+            assertEquals(0, direct(p))
+            for (start in listOf(-355, 0, 374)) assertEquals(0, start + (direct(p) - start))
+        }
+        assertTrue(H4PositionPolicy.blocked(kind, false, false, false, true, false))
+        assertTrue(H4PositionPolicy.blocked(kind, false, false, false, false, true))
+    }
+
 }

@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.forgetwolf.miquidass.hook.compat.HostAccess
 import com.forgetwolf.miquidass.hook.engine.BaseHook
@@ -40,6 +41,15 @@ internal class HeaderlessEndGeometry(
         var lp: ViewGroup.MarginLayoutParams? = null
         var margin: HeaderlessEndMarginState? = null
         var disabled = false
+        var stamps: List<MeasureStamp> = emptyList()
+    }
+    private class MeasureStamp(view: View, val affectedBranch: Boolean) {
+        val view = WeakReference(view)
+        val lp = WeakReference(view.layoutParams)
+        val direction = view.layoutDirection
+        val visibility = view.visibility
+        fun matches(other: MeasureStamp) = view.get() === other.view.get() && lp.get() === other.lp.get() &&
+            direction == other.direction && visibility == other.visibility
     }
     private data class Pass(val entry: Entry, val root: View, val touch: View, val predicted: Int)
 
@@ -69,11 +79,21 @@ internal class HeaderlessEndGeometry(
     }
 
     /** Invalidate only the affected branch; forceLayout does not schedule another traversal. */
-    private fun invalidateMeasurement(main: View) {
-        var child: View? = main.androidView("text")
-        while (child != null && child !== main) {
-            child.forceLayout()
-            child = child.parent as? View
+    private fun invalidateMeasurement(main: View, previous: List<MeasureStamp> = emptyList()) {
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<View, Boolean>())
+        val branches = listOfNotNull(main.androidView("text"), main.androidView("progress")) +
+            previous.filter { it.affectedBranch }.mapNotNull { it.view.get() }
+        for (branch in branches) {
+            var child: View? = branch
+            val path = mutableListOf<View>()
+            while (child != null && child !== main) {
+                path += child
+                child = child.parent as? View
+            }
+            // A replaced branch may already belong to another tree. Invalidate its own
+            // cache, but never walk that unrelated tree on behalf of this registration.
+            val affected = if (child === main) path else listOf(branch)
+            affected.forEach { if (seen.add(it)) it.forceLayout() }
         }
         var ancestor: View? = main
         while (ancestor != null && !contentType.isInstance(ancestor)) {
@@ -93,7 +113,7 @@ internal class HeaderlessEndGeometry(
                 end.write(lp, restored.end)
                 lp.leftMargin = restored.left; lp.rightMargin = restored.right
                 changed = true
-                if (invalidate) invalidateMeasurement(main)
+                if (invalidate) invalidateMeasurement(main, e.stamps)
             }
         }
         e.margin = null
@@ -123,7 +143,18 @@ internal class HeaderlessEndGeometry(
         } finally {
             // Includes early returns and exceptions after restoration. Compare the final
             // constraint, not the temporary restore/reapply, to keep stable passes cached.
-            if (main.layoutParams === lp && values(lp) != before) invalidateMeasurement(main)
+            val text = root.androidView("text")
+            val progress = root.androidView("progress")
+            val views = listOfNotNull(root, root.androidView("notification_headerless_view_row"),
+                root.androidView("notification_headerless_view_column"), main, text,
+                text?.parent as? View, progress,
+                root.androidView("expand_button_touch_container"), root.androidView("expand_button"))
+            val stamps = views.map { MeasureStamp(it, it === text || it === progress || it === text?.parent) }
+            val previous = e.stamps
+            val branchChanged = previous.size != stamps.size || previous.indices.any { !previous[it].matches(stamps[it]) }
+            if ((main.layoutParams === lp && values(lp) != before) || branchChanged)
+                invalidateMeasurement(main, previous)
+            e.stamps = stamps
         }
     }
 
@@ -138,30 +169,38 @@ internal class HeaderlessEndGeometry(
         val row = root.androidView("notification_headerless_view_row") as FrameLayout
         val column = root.androidView("notification_headerless_view_column") as LinearLayout
         val main = requireNotNull(e.main.get()) as LinearLayout
-        val text = root.androidView("text") as TextView
-        if (text.visibility == View.GONE) return null
-        val carrier = text.parent as FrameLayout
+        val text = root.androidView("text") as? TextView
+        val activeText = text?.takeIf { it.visibility != View.GONE }
+        val carrier = activeText?.parent as? FrameLayout
+        val progress = root.androidView("progress")?.takeIf { it.visibility != View.GONE }
+        if (activeText == null && progress == null) return null
         val touch = root.androidView("expand_button_touch_container") as FrameLayout
         val button = root.androidView("expand_button") as FrameLayout
         require(row.javaClass == FrameLayout::class.java && touch.javaClass == FrameLayout::class.java &&
-            row.parent === root && column.parent === row && main.parent === column && carrier.parent === main &&
-            carrier.javaClass.name == "com.android.internal.widget.NotificationVanishingFrameLayout" &&
+            row.parent === root && column.parent === row && main.parent === column &&
+            (activeText == null || (carrier != null && carrier.parent === main &&
+                carrier.javaClass.name == "com.android.internal.widget.NotificationVanishingFrameLayout")) &&
+            (progress == null || (progress is ProgressBar && progress.parent === main)) &&
             touch.parent === row && button.parent === touch && row.foreground == null && touch.foreground == null &&
             button.javaClass.name == "com.android.internal.widget.NotificationExpandButton" &&
             column.orientation == LinearLayout.VERTICAL && main.orientation == LinearLayout.VERTICAL) { "end-parent-contract" }
         val direction = content.layoutDirection
         // Do not guess inheritance for roots that opt into a different direction.
-        if (listOf(root, row, column, main, carrier, touch, button, text).any { it.layoutDirection != direction }) return null
+        if (listOfNotNull(root, row, column, main, carrier, touch, button, activeText, progress).any { it.layoutDirection != direction }) return null
         val rootLp = params(root, direction)
         val rowLp = params(row, direction)
         val colLp = params(column, direction)
         val mainLp = params(main, direction)
-        val carrierLp = params(carrier, direction)
-        val textLp = params(text, direction)
+        val carrierLp = carrier?.let { params(it, direction) }
+        val textLp = activeText?.let { params(it, direction) }
+        val progressLp = progress?.let { params(it, direction) }
         val touchLp = params(touch, direction)
         require(rootLp.javaClass == FrameLayout.LayoutParams::class.java && rowLp.javaClass == FrameLayout.LayoutParams::class.java &&
             colLp.javaClass == FrameLayout.LayoutParams::class.java && mainLp.javaClass == LinearLayout.LayoutParams::class.java &&
-            carrierLp.javaClass == LinearLayout.LayoutParams::class.java && textLp.javaClass == FrameLayout.LayoutParams::class.java &&
+            (activeText == null || (carrierLp?.javaClass == LinearLayout.LayoutParams::class.java &&
+                textLp?.javaClass == FrameLayout.LayoutParams::class.java)) &&
+            (progress == null || (progressLp?.javaClass == LinearLayout.LayoutParams::class.java &&
+                progressLp.width == ViewGroup.LayoutParams.MATCH_PARENT)) &&
             touchLp.javaClass == FrameLayout.LayoutParams::class.java &&
             rootLp.width == ViewGroup.LayoutParams.MATCH_PARENT && rootLp.height == ViewGroup.LayoutParams.WRAP_CONTENT &&
             rowLp.width == ViewGroup.LayoutParams.MATCH_PARENT && rowLp.height == ViewGroup.LayoutParams.MATCH_PARENT &&
@@ -192,15 +231,26 @@ internal class HeaderlessEndGeometry(
         val predicted = if (touch.visibility == View.GONE) 0 else touch.measuredWidth
         val reserve = if (touch.visibility == View.GONE) 0L else predicted.toLong() + touchLp.marginStart + touchLp.marginEnd
         require(reserve in 0..Int.MAX_VALUE.toLong()) { "end-button-space" }
-        val inner = colLp.marginEnd.toLong() + column.paddingEnd + main.paddingEnd + carrierLp.marginEnd +
-            carrier.paddingEnd + textLp.marginEnd + text.paddingEnd
-        val maximum = View.MeasureSpec.getSize(rowWidth).toLong() - row.paddingStart - row.paddingEnd -
+        val commonInner = colLp.marginEnd.toLong() + column.paddingEnd + main.paddingEnd
+        val commonMaximum = View.MeasureSpec.getSize(rowWidth).toLong() - row.paddingStart - row.paddingEnd -
             colLp.marginStart - colLp.marginEnd - column.paddingStart - column.paddingEnd - mainLp.marginStart -
-            main.paddingStart - main.paddingEnd - carrierLp.marginStart - carrierLp.marginEnd -
-            carrier.paddingStart - carrier.paddingEnd - textLp.marginStart - textLp.marginEnd -
-            text.paddingStart - text.paddingEnd - 1 // Strictly positive text content width.
+            main.paddingStart - main.paddingEnd - 1 // At least one pixel of content in every active branch.
+        val branches = mutableListOf<HeaderlessEndPolicy.Branch>()
+        if (activeText != null) {
+            requireNotNull(carrier); requireNotNull(carrierLp); requireNotNull(textLp)
+            branches += HeaderlessEndPolicy.Branch(
+                commonInner + carrierLp.marginEnd + carrier.paddingEnd + textLp.marginEnd + activeText.paddingEnd,
+                commonMaximum - carrierLp.marginStart - carrierLp.marginEnd - carrier.paddingStart - carrier.paddingEnd -
+                    textLp.marginStart - textLp.marginEnd - activeText.paddingStart - activeText.paddingEnd)
+        }
+        if (progress != null) {
+            requireNotNull(progressLp)
+            branches += HeaderlessEndPolicy.Branch(
+                commonInner + progressLp.marginEnd + progress.paddingEnd,
+                commonMaximum - progressLp.marginStart - progressLp.marginEnd - progress.paddingStart - progress.paddingEnd)
+        }
         val hostEnd = mainLp.marginEnd
-        val replacement = HeaderlessEndPolicy.margin(hostEnd, reserve.toInt(), inner, maximum)
+        val replacement = HeaderlessEndPolicy.margin(hostEnd, reserve.toInt(), branches)
             ?: error("end-no-valid-body-width")
         if (replacement != hostEnd) {
             val before = values(mainLp)
@@ -212,7 +262,7 @@ internal class HeaderlessEndGeometry(
             e.margin = HeaderlessEndMarginState(before, values(mainLp), direction == View.LAYOUT_DIRECTION_RTL)
         }
         diagnostics.record(root, "end-measure", "host=$hostEnd end=$replacement touch=$predicted reserve=$reserve " +
-            "inner=$inner width=${View.MeasureSpec.getSize(rowWidth)} rtl=${direction == View.LAYOUT_DIRECTION_RTL}")
+            "branches=$branches width=${View.MeasureSpec.getSize(rowWidth)} rtl=${direction == View.LAYOUT_DIRECTION_RTL}")
         return Pass(e, root, touch, predicted)
     }
 
