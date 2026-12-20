@@ -15,6 +15,7 @@ internal class TopEventTargetAdapter(
     private val scope = KeyguardPlacementScope(access)
     private data class NumberIntent(val owner: KeyguardPlacementOwner)
     private val frames = TopEventScope<NumberIntent>()
+    private val handoff = NumberHandoffAdapter(engine, access)
 
     fun install(loader: ClassLoader, owner: (Any) -> KeyguardPlacementOwner?): AutoCloseable? = engine.transaction("placement.top-event") {
         // Inspected H4 classes3.dex: only invoke branches 2 and 4 call updateTop directly.
@@ -46,6 +47,7 @@ internal class TopEventTargetAdapter(
             }
         }
         scopedArguments(update, "current-target", enter = { chain ->
+            handoff.enterUpdate()
             val context = frames.consume(requireNotNull(chain.thisObject))
             var applied: Pair<KeyguardPlacementOwner, TopEventTargetPolicy.Event>? = null
             val arguments = if (context == null) null
@@ -58,6 +60,7 @@ internal class TopEventTargetAdapter(
             }
             ArgumentScope(arguments, applied)
         }, leave = { _, applied, completed ->
+            handoff.leaveUpdate(completed)
             // Host update/animation and its feedback must finish before requesting a state refresh.
             if (completed && applied != null && applied.first.stillSelected())
                 afterApplied(applied.first, applied.second)
@@ -67,7 +70,8 @@ internal class TopEventTargetAdapter(
         // Optional installation: a firmware mismatch retains legacy browse/CLICK behavior,
         // including the existing NUMBER snap-back, rather than disabling all event hooks.
         val number = if (numberHandsUp) installNumberIntent(loader, owner) else null
-        AutoCloseable { try { number?.close() } finally { try { installed.close() } finally { frames.clear() } } }
+        val transfer = if (number != null) handoff.install(loader) else null
+        AutoCloseable { try { transfer?.close() } finally { try { number?.close() } finally { try { installed.close() } finally { frames.clear() } } } }
     }
 
     private fun installNumberIntent(loader: ClassLoader, owner: (Any) -> KeyguardPlacementOwner?): AutoCloseable? =
@@ -142,6 +146,7 @@ internal class TopEventTargetAdapter(
                 return skip("geometry-changed")
             current.report("topEvent=$event outcome=adapted reason=${result.reason} " +
                 "top=$top own=$own range=$range original=$original target=$target number=${numberTarget != null}")
+            if (numberTarget != null) handoff.prepare(current, own, top, target)
             return arrayOf(target)
         } catch (error: Exception) {
             engine.failure("placement.top-event.read", error)
