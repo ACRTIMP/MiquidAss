@@ -129,7 +129,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                 (!listOnly || (sharedPublications[vm] === publication &&
                     publication?.shared?.get() != null &&
                     (access.call(view, "getTopPadding") as Number).toInt() == top))
-        }, ::report)
+        }, ::report, rootTop = space.top)
         return Selected(owner, top)
     }
     private fun ordinary(vm: Any): Boolean {
@@ -254,7 +254,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
         if (consumers == null) { stateFeedback = null; feedbackHooks.close(); installed.close(); sharedPublications.clear(); return null }
         // Reuse the existing event protocol adapters, without restoring A/F/W or H3 capacity.
         fun eventOwner(refactor: Any): KeyguardPlacementOwner? = selected(vmFromRefactor(refactor), listOnly = true)?.owner
-        val events = try { TopEventTargetAdapter(engine, access) { owner, event ->
+        val events = try { TopEventTargetAdapter(engine, access, numberHandsUp = true) { owner, event ->
             if (event == com.forgetwolf.miquidass.hook.placement.port.TopEventTargetPolicy.Event.CLICK_SHOW_LIST)
                 feedback.clickCompleted(owner.vm)
         }.install(loader, ::eventOwner) }

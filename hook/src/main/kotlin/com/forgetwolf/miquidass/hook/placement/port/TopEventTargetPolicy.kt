@@ -8,6 +8,7 @@ internal object TopEventTargetPolicy {
     enum class Event { HANDS_UP, CLICK_SHOW_LIST }
 
     data class Decision(val target: Float?, val reason: String)
+    data class NumberTarget(val rootTop: Float, val nativeTarget: Float)
 
     fun decide(
         event: Event,
@@ -15,6 +16,7 @@ internal object TopEventTargetPolicy {
         ownScrollY: Int,
         scrollRange: Int,
         ordinaryKeyguard: Boolean = true,
+        numberTarget: NumberTarget? = null,
     ): Decision {
         if (!ordinaryKeyguard) return Decision(null, "phase")
         if (topPadding < 0 || scrollRange < 0) return Decision(null, "invalid_geometry")
@@ -24,17 +26,25 @@ internal object TopEventTargetPolicy {
         if (currentTop !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
             return Decision(null, "coordinate_overflow")
         }
-        val desired = when (event) {
+        val desired = if (numberTarget != null) {
+            if (event != Event.HANDS_UP || !numberTarget.rootTop.isFinite() || numberTarget.rootTop < 0f ||
+                !numberTarget.nativeTarget.isFinite() || numberTarget.nativeTarget == Float.MAX_VALUE)
+                return Decision(null, "invalid_number_target")
+            val offset = numberTarget.rootTop - numberTarget.nativeTarget
+            if (!offset.isFinite() || offset.toDouble() < Int.MIN_VALUE.toDouble() ||
+                offset.toDouble() > Int.MAX_VALUE.toDouble()) return Decision(null, "coordinate_overflow")
+            offset.toInt()
+        } else when (event) {
             Event.HANDS_UP -> ownScrollY.coerceAtLeast(0)
             Event.CLICK_SHOW_LIST -> 0
         }
-        val argument = when (event) {
-            Event.HANDS_UP -> currentTop.toFloat()
-            Event.CLICK_SHOW_LIST -> (topPadding.toLong() - ownScrollY.coerceAtMost(0)).toFloat()
-        }
+        val argument = (currentTop + ownScrollY.coerceAtLeast(0).toLong() - desired.toLong()).toFloat()
         // Model the inspected host's int -> float subtraction and truncation, without epsilon.
         // If conversion cannot express this result, leave the host argument untouched.
-        val delta = (currentTop.toInt().toFloat() - argument).toInt()
+        val rawDelta = currentTop.toInt().toFloat() - argument
+        if (!rawDelta.isFinite() || rawDelta.toDouble() < Int.MIN_VALUE.toDouble() ||
+            rawDelta.toDouble() > Int.MAX_VALUE.toDouble()) return Decision(null, "coordinate_overflow")
+        val delta = rawDelta.toInt()
         val finalScroll = ownScrollY.coerceAtLeast(0).toLong() + delta.toLong()
         if (finalScroll != desired.toLong()) return Decision(null, "inexact_target")
         return Decision(argument, "adapted")

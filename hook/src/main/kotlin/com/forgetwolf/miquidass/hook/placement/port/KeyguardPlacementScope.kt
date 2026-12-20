@@ -9,6 +9,7 @@ import com.forgetwolf.miquidass.hook.compat.HostAccess
 internal data class KeyguardPlacementOwner(
     val vm: Any, val refactor: Any, val stack: Any, val bounds: Any,
     val stillSelected: () -> Boolean, val report: (String) -> Unit,
+    val rootTop: Float? = null,
 )
 
 /** Shared synchronous phase checks. No lifecycle writes, timers or collected event caches. */
