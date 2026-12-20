@@ -83,11 +83,10 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             false
         }
 
-        fun skipReason(root: View, body: Boolean): String? {
+        fun skipReason(root: View): String? {
             if (google.invoke(null) != true) return "not-native-style"
             val owner = rows[root]?.get() ?: return "missing-row"
             if (access.call(owner, "isPromotedOngoing") == true) return "promoted"
-            if (body && root.androidView("progress")?.visibility == View.VISIBLE) return "progress"
             val entry = access.call(owner, "getEntry")
             val sbn = access.field(entry, "mSbn")
             val notification = access.call(sbn, "getNotification") as Notification
@@ -98,19 +97,20 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             // role and view-tree contract before writing any geometry or button internals.
             // Standard ongoing cards (e.g. native hotspot) still pass each adapter's tree
             // preflight. Unknown/Conversation/HUN functional controls retain the old exclusion.
+            // A standard ProgressBar does not change template identity. Dedicated progress
+            // templates still fail CardTemplate.resolve; host binding owns progress visibility.
             if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty()) {
                 val wrapperName = owners[root].wrapperName() ?: return "missing-wrapper"
                 val currentRole = roleResolver.resolve(owner, root)
                 val standard = access.field(owner, "mIsMinimized") != true &&
-                    root.androidView("progress")?.visibility != View.VISIBLE &&
                     CardTemplate.resolve(wrapperName, root.javaClass.name,
                         root.tag as? String, currentRole) != null
                 if (CardClassification.keepOngoingControl(notification.flags, true, standard)) return "ongoing-control"
             }
             return null
         }
-        fun checkedReason(root: View, body: Boolean = true): String? = try {
-            skipReason(root, body)
+        fun checkedReason(root: View): String? = try {
+            skipReason(root)
         } catch (error: Exception) {
             engine.failure("native-cards.classification", error)
             "classification-unavailable"
@@ -121,7 +121,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         fun role(root: View): CardRole = rows[root]?.get()?.let { roleResolver.resolve(it, root) }
             ?: CardRole.UNKNOWN
         fun buttonEligible(root: View): Boolean {
-            if (checkedReason(root, false) != null) return false
+            if (checkedReason(root) != null) return false
             val wrapperName = owners[root].wrapperName() ?: return false
             return CardButtonScope.supports(role(root), wrapperName, root.javaClass.name, root.tag as? String)
         }
@@ -144,7 +144,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             val root = access.field(owner, "mView") as View
             if (hostRow != null) rows[root] = WeakReference(hostRow)
             owners[root] = WeakReference(owner)
-            val commonReason = checkedReason(root, false)
+            val commonReason = checkedReason(root)
             if (commonReason != null) {
                 val restored = rollback(root)
                 diagnostics.record(root, "decision", "source=$source outcome=skip reason=$commonReason restored=$restored")

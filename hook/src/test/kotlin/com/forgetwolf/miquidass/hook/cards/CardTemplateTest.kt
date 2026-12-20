@@ -17,6 +17,13 @@ class CardTemplateTest {
         assertNull(resolve("NotificationHeaderViewWrapper", null))
     }
 
+    @Test fun dedicatedProgressAndUnknownWrappersNeverBorrowStandardGeometry() {
+        assertNull(resolve("NotificationTemplateViewWrapper", "progress"))
+        assertNull(resolve("NotificationProgressTemplateViewWrapper", "progress"))
+        assertNull(resolve("NotificationProgressTemplateViewWrapper", "base"))
+        assertNull(resolve("UnknownTemplateViewWrapper", "big"))
+    }
+
     @Test fun headsUpAndPublicSlotsNeverBorrowNormalGeometry() {
         assertNull(resolve("NotificationTemplateViewWrapper", "headsUp"))
         assertNull(resolve("NotificationTemplateViewWrapper", "base", true))
