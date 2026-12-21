@@ -3,6 +3,7 @@ package com.forgetwolf.miquidass.hook
 import android.os.Build
 import com.forgetwolf.miquidass.hook.fix.WallpaperTargetFix
 import com.forgetwolf.miquidass.hook.fix.LockscreenFingerprintIconHook
+import com.forgetwolf.miquidass.hook.fix.MaskStartupHook
 import com.forgetwolf.miquidass.hook.fix.color.NativeColorRecoveryHook
 import com.forgetwolf.miquidass.core.Configuration
 import com.forgetwolf.miquidass.core.SettingsSnapshot
@@ -34,6 +35,7 @@ class ModuleEntry : XposedModule() {
     private var wallpaperStartupDiag: AutoCloseable? = null
     private var wallpaperFix: AutoCloseable? = null
     private var fingerprintIcon: AutoCloseable? = null
+    private var maskStartup: AutoCloseable? = null
     private var colorRecovery: AutoCloseable? = null
     private var notificationIdentity: AutoCloseable? = null
     private var notificationTemplates: AutoCloseable? = null
@@ -76,9 +78,14 @@ class ModuleEntry : XposedModule() {
                 // Old H3 capacity and P0 A/F/W are retained below, but cannot run together.
                 val effectiveDisableScroll = audit.otherFeatures && snapshot.disableKeyguardScroll
                 engine.log("hookAuditProfile=$audit effectiveDisableScroll=$effectiveDisableScroll")
+                // Install before placement can resolve any lazy host dependencies.
+                try { maskStartup = MaskStartupHook(engine).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("mask-startup.initialize", error) }
+                catch (error: LinkageError) { engine.failure("mask-startup.link", error) }
                 try { installed = H4AnchorHook(engine, effectiveDisableScroll, audit.diagnostics).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("h4-anchor.initialize", error) }
                 catch (error: LinkageError) { engine.failure("h4-anchor.link", error) }
+                if (installed == null) { maskStartup?.close(); maskStartup = null }
                 engine.log("placementRoute=H4_ANCHOR installed=${installed != null} legacyAFWInstalled=false")
                 /* Retired installation path (do not enable alongside H4AnchorHook):
                 val placement = Hyper3PlacementHook(engine)
