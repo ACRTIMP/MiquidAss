@@ -17,6 +17,7 @@ internal object TopEventTargetPolicy {
         scrollRange: Int,
         ordinaryKeyguard: Boolean = true,
         numberTarget: NumberTarget? = null,
+        listTarget: NumberTarget? = null,
     ): Decision {
         if (!ordinaryKeyguard) return Decision(null, "phase")
         if (topPadding < 0 || scrollRange < 0) return Decision(null, "invalid_geometry")
@@ -26,11 +27,14 @@ internal object TopEventTargetPolicy {
         if (currentTop !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
             return Decision(null, "coordinate_overflow")
         }
-        val desired = if (numberTarget != null) {
-            if (event != Event.HANDS_UP || !numberTarget.rootTop.isFinite() || numberTarget.rootTop < 0f ||
-                !numberTarget.nativeTarget.isFinite() || numberTarget.nativeTarget == Float.MAX_VALUE)
+        val native = numberTarget ?: listTarget
+        val desired = if (native != null) {
+            if ((numberTarget != null && (event != Event.HANDS_UP || listTarget != null)) ||
+                (listTarget != null && event != Event.CLICK_SHOW_LIST) ||
+                !native.rootTop.isFinite() || native.rootTop < 0f ||
+                !native.nativeTarget.isFinite() || native.nativeTarget == Float.MAX_VALUE)
                 return Decision(null, "invalid_number_target")
-            val offset = numberTarget.rootTop - numberTarget.nativeTarget
+            val offset = native.rootTop - native.nativeTarget
             if (!offset.isFinite() || offset.toDouble() < Int.MIN_VALUE.toDouble() ||
                 offset.toDouble() > Int.MAX_VALUE.toDouble()) return Decision(null, "coordinate_overflow")
             offset.toInt()
@@ -38,6 +42,7 @@ internal object TopEventTargetPolicy {
             Event.HANDS_UP -> ownScrollY.coerceAtLeast(0)
             Event.CLICK_SHOW_LIST -> 0
         }
+        if (listTarget != null && desired !in 0..scrollRange) return Decision(null, "list_target_outside_range")
         val argument = (currentTop + ownScrollY.coerceAtLeast(0).toLong() - desired.toLong()).toFloat()
         // Model the inspected host's int -> float subtraction and truncation, without epsilon.
         // If conversion cannot express this result, leave the host argument untouched.

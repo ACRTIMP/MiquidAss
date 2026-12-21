@@ -16,6 +16,7 @@ internal class TopEventTargetAdapter(
     private data class NumberIntent(val owner: KeyguardPlacementOwner)
     private val frames = TopEventScope<NumberIntent>()
     private val handoff = NumberHandoffAdapter(engine, access)
+    private val numberExit = NumberExitAdapter(engine, access)
 
     fun install(loader: ClassLoader, owner: (Any) -> KeyguardPlacementOwner?): AutoCloseable? = engine.transaction("placement.top-event") {
         // Inspected H4 classes3.dex: only invoke branches 2 and 4 call updateTop directly.
@@ -48,6 +49,7 @@ internal class TopEventTargetAdapter(
         }
         scopedArguments(update, "current-target", enter = { chain ->
             handoff.enterUpdate()
+            numberExit.enterUpdate()
             val context = frames.consume(requireNotNull(chain.thisObject))
             var applied: Pair<KeyguardPlacementOwner, TopEventTargetPolicy.Event>? = null
             val arguments = if (context == null) null
@@ -60,7 +62,7 @@ internal class TopEventTargetAdapter(
             }
             ArgumentScope(arguments, applied)
         }, leave = { _, applied, completed ->
-            handoff.leaveUpdate(completed)
+            try { handoff.leaveUpdate(completed) } finally { numberExit.leaveUpdate(completed) }
             // Host update/animation and its feedback must finish before requesting a state refresh.
             if (completed && applied != null && applied.first.stillSelected())
                 afterApplied(applied.first, applied.second)
@@ -71,7 +73,8 @@ internal class TopEventTargetAdapter(
         // including the existing NUMBER snap-back, rather than disabling all event hooks.
         val number = if (numberHandsUp) installNumberIntent(loader, owner) else null
         val transfer = if (number != null) handoff.install(loader) else null
-        AutoCloseable { try { transfer?.close() } finally { try { number?.close() } finally { try { installed.close() } finally { frames.clear() } } } }
+        val exit = if (transfer != null) numberExit.install(loader, owner) else null
+        AutoCloseable { try { exit?.close() } finally { try { transfer?.close() } finally { try { number?.close() } finally { try { installed.close() } finally { frames.clear() } } } } }
     }
 
     private fun installNumberIntent(loader: ClassLoader, owner: (Any) -> KeyguardPlacementOwner?): AutoCloseable? =
@@ -137,7 +140,11 @@ internal class TopEventTargetAdapter(
             if (top != access.number(current.bounds, "top").toInt()) return skip("bounds-not-published")
             val own = (access.call(stack, "getOwnScrollY") as Number).toInt()
             val range = (access.call(stack, "getScrollRange") as Number).toInt()
-            val result = TopEventTargetPolicy.decide(event, top, own, range, numberTarget = numberTarget)
+            val listTarget = if (numberExit.ready && event == TopEventTargetPolicy.Event.CLICK_SHOW_LIST &&
+                current.rootTop != null && callbackTarget?.toRawBits() == original.toRawBits() &&
+                (access.value(access.call(current.vm, "getCurrentsStackState")) as Enum<*>).name == "NUMBER")
+                TopEventTargetPolicy.NumberTarget(current.rootTop, original) else null
+            val result = TopEventTargetPolicy.decide(event, top, own, range, numberTarget = numberTarget, listTarget = listTarget)
             val target = result.target ?: return skip(result.reason)
             if (!current.stillSelected() || (number != null && !number.owner.stillSelected())) return skip("owner-changed")
             // Range/eligibility reads can invoke other host hooks. Reject reentrant layout changes.
@@ -147,6 +154,7 @@ internal class TopEventTargetAdapter(
             current.report("topEvent=$event outcome=adapted reason=${result.reason} " +
                 "top=$top own=$own range=$range original=$original target=$target number=${numberTarget != null}")
             if (numberTarget != null) handoff.prepare(current, own, top, target)
+            if (listTarget != null) numberExit.prepare(current, own, top, target)
             return arrayOf(target)
         } catch (error: Exception) {
             engine.failure("placement.top-event.read", error)
