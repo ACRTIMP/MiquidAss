@@ -13,6 +13,7 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.placement.anchor.H4AnchorHook
 import com.forgetwolf.miquidass.hook.diagnostics.ClockStateDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
+import com.forgetwolf.miquidass.hook.diagnostics.NumberResetDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationIdentityDiag
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationTemplateDiag
 import com.forgetwolf.miquidass.hook.diagnostics.WallpaperDiag
@@ -31,6 +32,7 @@ class ModuleEntry : XposedModule() {
     private var installed: AutoCloseable? = null
     private var diagnostics: AutoCloseable? = null
     private var geometryDiagnostics: AutoCloseable? = null
+    private var numberResetDiagnostics: AutoCloseable? = null
     private var wallpaperDiag: AutoCloseable? = null
     private var wallpaperStartupDiag: AutoCloseable? = null
     private var wallpaperFix: AutoCloseable? = null
@@ -125,6 +127,11 @@ class ModuleEntry : XposedModule() {
                 engine.log("placement: unsupported SDK; preserving system behavior")
             }
             if (audit.diagnostics && snapshot.topDown && Build.VERSION.SDK_INT == 37) {
+                if (installed != null) {
+                    try { numberResetDiagnostics = NumberResetDiagnostics(engine).install(param.classLoader) }
+                    catch (error: Exception) { engine.failure("number-reset-diagnostics.initialize", error) }
+                    catch (error: LinkageError) { engine.failure("number-reset-diagnostics.link", error) }
+                }
                 // Also install in diagnostics-only builds, without secretly enabling placement.
                 // Separate transaction: optional observation cannot roll back placement hooks.
                 android.util.Log.i("MiquidAssDiag", "alpha16 placementInstalled=${installed != null}; starting diagnostic installation")

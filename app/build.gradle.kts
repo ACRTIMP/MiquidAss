@@ -15,8 +15,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 67
-        versionName = "1.0.7-mask-startup-test"
+        versionCode = 68
+        versionName = "1.0.8-number-reset-diag"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.
