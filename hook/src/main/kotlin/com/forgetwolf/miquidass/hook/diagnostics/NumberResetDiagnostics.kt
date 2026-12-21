@@ -16,6 +16,8 @@ internal class NumberResetDiagnostics(private val engine: BaseHook) {
     private var sequence = 0
     private var call = 0
     private var controls = 0
+    private var screenCalls = 0
+    private var intentCalls = 0
     private var captureLimitReported = false
     private val lastWrites = linkedMapOf<String, String>()
     private data class Snapshot(val own: Int, val over: Float, val current: String,
@@ -24,6 +26,19 @@ internal class NumberResetDiagnostics(private val engine: BaseHook) {
     }
     private data class Write(val view: Any, val before: Snapshot, val time: Long,
                              val call: Int, val epoch: Int)
+    private data class Wake(val panel: Any, val view: Any?, val screens: Int, val intents: Int)
+
+    private fun wakeDetail(panel: Any): String {
+        val notificationPanel = access.nullableField(panel, "notificationPanelView") as? android.view.View
+        val repository = access.field(panel, "miuiKeyguardRepository")
+        return "panel=${System.identityHashCode(panel)} " +
+            "wakeState=${access.call(panel, "wakeupAnimationState")} " +
+            "panelVisibility=${notificationPanel?.visibility} " +
+            "showingNotif=${access.value(access.call(repository, "isShowingKeyguardNotification"))} " +
+            "defaultTheme=${access.field(panel, "isDefaultTheme")} " +
+            "flipFold=${access.field(panel, "isFlipFold")} " +
+            "panelBar=${access.field(panel, "statusBarState")}"
+    }
 
     private fun vm(view: Any): Any = access.lazy(access.field(
         access.field(access.call(view, "getNsslInjector"), "nsslControllerInjector"), "notifContainerViewModel"))
@@ -50,7 +65,7 @@ internal class NumberResetDiagnostics(private val engine: BaseHook) {
     }
 
     private fun emit(event: String, text: String) {
-        Log.i("MiquidAssReset", "rev=2 seq=${++sequence} epoch=${budget.epoch} t=${SystemClock.uptimeMillis()} " +
+        Log.i("MiquidAssReset", "rev=3 seq=${++sequence} epoch=${budget.epoch} t=${SystemClock.uptimeMillis()} " +
             "pid=${android.os.Process.myPid()} tid=${android.os.Process.myTid()} event=$event $text")
     }
     private fun flush(reason: String) {
@@ -105,23 +120,43 @@ internal class NumberResetDiagnostics(private val engine: BaseHook) {
     fun install(loader: ClassLoader): AutoCloseable? = engine.transaction("diagnostics.number-reset") {
         val panel = loader.loadClass("com.android.systemui.shade.NotificationPanelViewController")
         val keyguardPanel = loader.loadClass("com.android.keyguard.panel.KeyguardPanelViewController")
+        val displayCallback = loader.loadClass("com.android.keyguard.panel.KeyguardPanelViewController\$keyguardUpdateMonitorInjectorCallback\$1")
         val aodType = loader.loadClass("com.miui.systemui.notification.view.NotificationScreenOnOffAodType")
         val viewType = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
         val collector = loader.loadClass("com.miui.systemui.notification.view.viewbinder.NotificationContainerViewBinder\$listenForClickShowList\$\$inlined\$map\$1\$2")
         val classId = collector.getDeclaredField("\$r8\$classId").apply { isAccessible = true }
         check(classId.type == Int::class.javaPrimitiveType)
         val bool = Boolean::class.javaPrimitiveType!!
+        scopedAfter(displayCallback.getDeclaredMethod("onDisplayStateOn"), "display-on",
+            enter = { chain ->
+                if (budget.exhausted || Looper.myLooper() != Looper.getMainLooper()) null else {
+                    val owner = access.field(requireNotNull(chain.thisObject), "this\$0")
+                    val view = access.nullableField(owner, "notificationStackScrollLayout")
+                        ?.takeIf(viewType::isInstance)
+                    // Capture gates before the host updates visibility. Never call updateVisibility here.
+                    val frame = Wake(owner, view, screenCalls, intentCalls)
+                    control("display.before", view, wakeDetail(owner), true)
+                    frame
+                }
+            }, transform = { _, _, original -> original }, leave = { _, frame, completed ->
+                if (frame != null) control("display.after", frame.view,
+                    "completed=$completed screenCalls=${screenCalls - frame.screens} " +
+                        "intentCalls=${intentCalls - frame.intents} scope=synchronous-callback " +
+                        wakeDetail(frame.panel), false)
+            })
         observe(panel.getDeclaredMethod("resetViews", bool), "reset") { chain, phase ->
             val controller = access.field(requireNotNull(chain.thisObject), "mNotificationStackScrollLayoutController")
             val view = access.field(controller, "mView").also { stack = WeakReference(it) }
             control("reset.$phase", view, "animate=${chain.getArg(0)}", phase == "before")
         }
         observe(keyguardPanel.getDeclaredMethod("startNotificationWakeAnimation", bool, aodType), "screen-producer") { chain, phase ->
+            if (phase == "before" && Looper.myLooper() == Looper.getMainLooper()) screenCalls++
             control("screen.$phase", stack.get(), "on=${chain.getArg(0)} aodType=${chain.getArg(1)}", phase == "before")
         }
         observe(collector.getDeclaredMethod("emit", Any::class.java, loader.loadClass("kotlin.coroutines.Continuation")), "screen-intent") { chain, phase ->
             val self = requireNotNull(chain.thisObject)
             if (classId.getInt(self) == 7) {
+                if (phase == "before" && Looper.myLooper() == Looper.getMainLooper()) intentCalls++
                 val input = requireNotNull(chain.getArg(0))
                 val info = access.call(input, "getFirst")
                 val screen = access.call(input, "getSecond")
