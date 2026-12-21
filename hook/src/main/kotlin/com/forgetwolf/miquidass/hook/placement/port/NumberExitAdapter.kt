@@ -10,9 +10,11 @@ internal class NumberExitAdapter(private val engine: BaseHook, private val acces
     private class Ticket(val owner: KeyguardPlacementOwner, val scroller: Any, val top: Int,
                          val over: Float, val motion: NumberExitPolicy.Motion) {
         var consumed = false
+        val cancelPermission = NumberExitPolicy.CancelPermission()
     }
     private val updates = ThreadLocal<MutableList<Ticket?>>()
     private val scrollFrames = ThreadLocal<MutableList<Ticket?>>()
+    private val cancelFrames = ThreadLocal<MutableList<Ticket?>>()
     private val scope = KeyguardPlacementScope(access)
     private var active: Ticket? = null // At most one main-thread animation, ends on crossing own=0.
     private var generation = 0L
@@ -71,6 +73,64 @@ internal class NumberExitAdapter(private val engine: BaseHook, private val acces
             if (completed) publish(t) else invalidate()
         }
     }
+
+    private fun installCancelHandoff(loader: ClassLoader): AutoCloseable? =
+        engine.transaction("placement.number-exit-cancel") {
+            val nssl = loader.loadClass("com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout")
+            val scroller = loader.loadClass("com.miui.systemui.notification.widget.OverScroller")
+            val folme = loader.loadClass("com.miui.systemui.notification.widget.FolmeScroller")
+            val integer = Int::class.javaPrimitiveType!!
+            val bool = Boolean::class.javaPrimitiveType!!
+            val intercept = nssl.getDeclaredMethod("onInterceptTouchEventScroll", MotionEvent::class.java)
+            val spring = scroller.getDeclaredMethod("springBack", integer, integer, integer)
+            check(intercept.returnType == bool && spring.returnType == bool &&
+                folme.getDeclaredField("isAnimating").type == bool)
+            observe(intercept, "cancel-scope") { chain, phase ->
+                if (phase == "before") {
+                    // Empty frames mask unrelated nesting and remain paired when another
+                    // hook replaces the host body. Failed eligibility reads also fail open.
+                    val frames = cancelFrames.get() ?: mutableListOf<Ticket?>().also(cancelFrames::set)
+                    frames.add(null)
+                    if ((chain.getArg(0) as MotionEvent).actionMasked != MotionEvent.ACTION_CANCEL) {
+                        invalidate()
+                    } else {
+                        val t = active
+                        if (t != null && t.owner.stack === chain.thisObject && valid(t))
+                            frames[frames.lastIndex] = t
+                    }
+                } else {
+                    cancelFrames.get()?.let {
+                        if (it.isNotEmpty()) it.removeAt(it.lastIndex)
+                        if (it.isEmpty()) cancelFrames.remove()
+                    }
+                }
+            }
+            replace(spring, "cancel-spring-handoff") { chain ->
+                val t = cancelFrames.get()?.lastOrNull()
+                if (t == null || chain.thisObject !== t.scroller || !valid(t)) null
+                else {
+                    val epoch = generation
+                    val own = int(t.owner.stack, "getOwnScrollY")
+                    val range = int(t.owner.stack, "getScrollRange")
+                    val folme = access.field(t.scroller, "folmeScroller")
+                    val paired = NumberExitPolicy.cancelKeepsClick(t.motion, own,
+                        access.number(folme, "scrollY"), over(t.owner.stack, true),
+                        over(t.owner.stack, false), range, access.field(folme, "isAnimating") == true)
+                    if (chain.getArg(0) != int(t.owner.stack, "getScrollX") ||
+                        chain.getArg(1) != own || chain.getArg(2) != range || !paired ||
+                        generation != epoch || !valid(t) ||
+                        int(t.owner.stack, "getOwnScrollY") != own ||
+                        int(t.owner.stack, "getScrollRange") != range ||
+                        !t.cancelPermission.consume()) null
+                    else {
+                        // The host springBack cancels Folme inside its body. Only skip this
+                        // competing operation; CANCEL still clears drag/pointer/tracker.
+                        t.owner.report("numberExit outcome=cancel-spring-handed-off")
+                        BaseHook.Replacement(false)
+                    }
+                }
+            }
+        }
 
     fun install(loader: ClassLoader, owner: (Any) -> KeyguardPlacementOwner?): AutoCloseable? =
         engine.transaction("placement.number-exit") {
@@ -161,6 +221,15 @@ internal class NumberExitAdapter(private val engine: BaseHook, private val acces
             }
         }?.let { installed ->
             ready = true
-            AutoCloseable { ready = false; invalidate(); installed.close(); updates.remove(); scrollFrames.remove() }
+            // Unsupported CANCEL hooks retain the existing exit adapter.
+            val cancel = installCancelHandoff(loader)
+            AutoCloseable {
+                ready = false; invalidate()
+                try { cancel?.close() } finally {
+                    try { installed.close() } finally {
+                        updates.remove(); scrollFrames.remove(); cancelFrames.remove()
+                    }
+                }
+            }
         }
 }

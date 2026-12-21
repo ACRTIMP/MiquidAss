@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NumberExitPolicyTest {
+    @Test fun cancelKeepsTheRunningNegativePartOfTheClickAnimation() {
+        val motion = NumberExitPolicy.click(225f, 355)!!
+        assertTrue(NumberExitPolicy.cancelKeepsClick(motion, -225, -225f, 225f, 0f, 355, true))
+        assertTrue(NumberExitPolicy.cancelKeepsClick(motion, -101, -101.8f, 101f, 0f, 355, true))
+        assertTrue(NumberExitPolicy.cancelKeepsClick(motion, -1, -1.2f, 1f, 0f, 355, true))
+        // Over-zero frames need no handoff: the native own is already within range.
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, 0, 0f, 0f, 0f, 355, true))
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, 20, 20f, 0f, 0f, 355, true))
+    }
+
+    @Test fun cancellationCannotProtectStoppedOrMismatchedAnimationCoordinates() {
+        val motion = NumberExitPolicy.click(225f, 355)!!
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, -225, -225f, 225f, 0f, 355, false))
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, -225, -200f, 225f, 0f, 355, true))
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, -226, -226f, 226f, 0f, 355, true))
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, -225, -225f, 0f, 0f, 355, true))
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, -225, -225f, 225f, 1f, 355, true))
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, -225, -225f, 225f, 0f, 354, true))
+        assertFalse(NumberExitPolicy.cancelKeepsClick(motion, -225, Float.NaN, 225f, 0f, 355, true))
+    }
+
+    @Test fun oneClickCannotHandOffTwoCompetingCancellations() {
+        val permission = NumberExitPolicy.CancelPermission()
+        assertTrue(permission.consume())
+        assertFalse(permission.consume())
+        assertFalse(permission.consume())
+        assertTrue(NumberExitPolicy.CancelPermission().consume())
+    }
+
     @Test fun clickUsesNativeListGoalInsteadOfZeroDistance() {
         for (own in listOf(-226, 0)) {
             val target = TopEventTargetPolicy.decide(TopEventTargetPolicy.Event.CLICK_SHOW_LIST,
