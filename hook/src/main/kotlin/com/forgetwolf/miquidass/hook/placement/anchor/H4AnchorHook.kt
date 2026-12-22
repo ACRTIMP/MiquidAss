@@ -8,6 +8,7 @@ import java.lang.reflect.Constructor
 import com.forgetwolf.miquidass.hook.placement.port.KeyguardPlacementOwner
 import com.forgetwolf.miquidass.hook.placement.port.TopEventTargetAdapter
 import com.forgetwolf.miquidass.hook.placement.port.FlingTargetAdapter
+import com.forgetwolf.miquidass.hook.placement.port.NormalWakeClockHandoffAdapter
 import com.forgetwolf.miquidass.hook.compat.HostAccess
 import com.forgetwolf.miquidass.hook.engine.BaseHook
 import com.forgetwolf.miquidass.hook.diagnostics.H4ScreenTrace
@@ -268,10 +269,17 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             flings?.close(); events?.close(); consumers.close(); feedbackHooks.close(); installed.close(); sharedPublications.clear()
             return null
         }
+        // Optional firmware-specific clock handoff; failure must not uninstall placement/NUMBER.
+        val normalWake = try {
+            NormalWakeClockHandoffAdapter(engine, access).install(loader) { view ->
+                selected(vmFromStack(view))?.owner
+            }
+        } catch (error: Exception) { engine.failure("h4-anchor.normal-wake", error); null }
+          catch (error: LinkageError) { engine.failure("h4-anchor.normal-wake-link", error); null }
         report("installed consumers=paired events=true fling=true legacyAFW=false")
         return AutoCloseable {
             stateFeedback = null
-            try { flings.close() } finally { try { events.close() } finally { try { consumers.close() } finally { try { feedbackHooks.close() } finally { installed.close(); sharedPublications.clear() } } } }
+            try { normalWake?.close() } finally { try { flings.close() } finally { try { events.close() } finally { try { consumers.close() } finally { try { feedbackHooks.close() } finally { installed.close(); sharedPublications.clear() } } } } }
         }
     }
 }
