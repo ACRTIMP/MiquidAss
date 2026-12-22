@@ -15,8 +15,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 69
-        versionName = "1.0.9-display-gate-diag"
+        versionCode = 70
+        versionName = "1.0.10-number-reset-handoff"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.

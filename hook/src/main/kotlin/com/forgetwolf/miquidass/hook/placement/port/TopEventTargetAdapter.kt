@@ -74,7 +74,8 @@ internal class TopEventTargetAdapter(
         val number = if (numberHandsUp) installNumberIntent(loader, owner) else null
         val transfer = if (number != null) handoff.install(loader) else null
         val exit = if (transfer != null) numberExit.install(loader, owner) else null
-        AutoCloseable { try { exit?.close() } finally { try { transfer?.close() } finally { try { number?.close() } finally { try { installed.close() } finally { frames.clear() } } } } }
+        val reset = if (numberHandsUp) NumberResetAdapter(engine, access).install(loader, owner) else null
+        AutoCloseable { try { reset?.close() } finally { try { exit?.close() } finally { try { transfer?.close() } finally { try { number?.close() } finally { try { installed.close() } finally { frames.clear() } } } } } }
     }
 
     private fun installNumberIntent(loader: ClassLoader, owner: (Any) -> KeyguardPlacementOwner?): AutoCloseable? =
