@@ -21,6 +21,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
     private val icons = H3IconAdapter(access, state)
     private val headsUpIcons = HeadsUpIconGeometry(state)
     private val headsUpRoots = WeakHashMap<View, Boolean>()
+    private val decorated = DecoratedCustomGeometry(access, state)
+    private val decoratedRoots = WeakHashMap<View, Boolean>()
     private val buttonRoots = WeakHashMap<View, WeakReference<View>>()
     private val iconRoots = WeakHashMap<View, WeakReference<View>>()
     private val rows = WeakHashMap<View, WeakReference<Any>>()
@@ -54,6 +56,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             geometryDiagnostics.cancel(root)
             appliedTemplates.remove(root)
             headsUpRoots.remove(root)
+            decoratedRoots.remove(root)
             val budgetRow = budget?.withdraw(root)
             try { groups?.restore(root) } finally {
                 try { state.restore(root) } finally {
@@ -96,15 +99,17 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             // native slots may carry it too; each adapter still checks its actual wrapper,
             // role and view-tree contract before writing any geometry or button internals.
             // Standard ongoing cards (e.g. native hotspot) still pass each adapter's tree
-            // preflight. Unknown/Conversation/HUN functional controls retain the old exclusion.
+            // preflight. Verified decorated shells have their own opaque-child contract;
+            // unknown/Conversation/HUN functional controls retain the old exclusion.
             // A standard ProgressBar does not change template identity. Dedicated progress
             // templates still fail CardTemplate.resolve; host binding owns progress visibility.
             if (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && !notification.actions.isNullOrEmpty()) {
                 val wrapperName = owners[root].wrapperName() ?: return "missing-wrapper"
                 val currentRole = roleResolver.resolve(owner, root)
                 val standard = access.field(owner, "mIsMinimized") != true &&
-                    CardTemplate.resolve(wrapperName, root.javaClass.name,
-                        root.tag as? String, currentRole) != null
+                    (CardTemplate.resolve(wrapperName, root.javaClass.name,
+                        root.tag as? String, currentRole) != null ||
+                        owners[root]?.get()?.let { decorated.prepare(it, root, currentRole) } != null)
                 if (CardClassification.keepOngoingControl(notification.flags, true, standard)) return "ongoing-control"
             }
             return null
@@ -123,9 +128,12 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         fun buttonEligible(root: View): Boolean {
             if (checkedReason(root) != null) return false
             val wrapperName = owners[root].wrapperName() ?: return false
-            return CardButtonScope.supports(role(root), wrapperName, root.javaClass.name, root.tag as? String)
+            return CardButtonScope.supports(role(root), wrapperName, root.javaClass.name, root.tag as? String) ||
+                (decoratedRoots[root] == true && owners[root]?.get()?.let {
+                    decorated.prepare(it, root, role(root)) } != null)
         }
-        fun iconEligible(root: View) = (appliedTemplates.containsKey(root) || groups?.applied(root) == true || headsUpRoots.containsKey(root)) &&
+        fun iconEligible(root: View) = (appliedTemplates.containsKey(root) || groups?.applied(root) == true ||
+            headsUpRoots.containsKey(root) || decoratedRoots[root] == true) &&
             checkedReason(root) == null
         budget = try {
             CardContractedBudget(loader, access, engine, diagnostics) { root ->
@@ -223,7 +231,25 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         geometryReason = "${stage}:${error.javaClass.simpleName}"
                         engine.failure("native-cards.geometry-link", error)
                     }
-                } else exitGeometry(root)
+                } else {
+                    stage = "decorated-preflight"
+                    val custom = if (access.field(host, "mIsMinimized") != true && bodyReason == null)
+                        decorated.prepare(owner, root, currentRole) else null
+                    if (custom == null) exitGeometry(root) else {
+                        require(buttons.unsupportedReason(custom.button) == null) { "unsupported-decorated-button" }
+                        val headerPlan = if (custom.header != null) headerGeometry.prepare(owner, host, dimensions) else null
+                        stage = "decorated-apply"
+                        decorated.apply(custom, dimensions)
+                        headerPlan?.let { headerGeometry.apply(root, it) }
+                        icons.apply(custom.icon, dimensions)
+                        iconRoots[custom.icon] = WeakReference(root)
+                        decoratedRoots[root] = true
+                        bodyApplied = true
+                        geometryReason = "none"
+                        diagnostics.record(root, "geometry", "source=$source role=$currentRole template=DECORATED_CUSTOM " +
+                            "outcome=adapted appChildUntouched=true contentStart=${dimensions.contentStart}")
+                    }
+                }
                 if (currentRole == CardRole.HEADS_UP && bodyReason == null) {
                     stage = "heads-up-icon"
                     try {
@@ -244,7 +270,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 stage = "button"
                 val buttonView = root.androidView("expand_button")?.takeIf(button::isInstance)
                 val buttonAllowed = CardButtonScope.supports(currentRole, owner.javaClass.simpleName,
-                    root.javaClass.name, root.tag as? String)
+                    root.javaClass.name, root.tag as? String) || decoratedRoots[root] == true
                 val buttonReason = when {
                     !buttonAllowed -> "unsupported-button-role-or-template"
                     buttonView == null -> "missing-standard-button"
@@ -327,7 +353,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                 catch (error: Exception) { engine.failure("native-cards.restore", error) }
                 catch (error: LinkageError) { engine.failure("native-cards.restore-link", error) }
             }
-            rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear(); headsUpRoots.clear()
+            rows.clear(); owners.clear(); appliedTemplates.clear(); buttonRoots.clear(); iconRoots.clear(); headsUpRoots.clear(); decoratedRoots.clear()
             cleanup.run("geometry-diagnostics") { geometryDiagnostics.clear() }
             cleanup.run("end-restore") { endGeometry?.clear() }
             cleanup.run("group-restore") { groups?.clear() }
@@ -351,7 +377,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             // do not restore an old baseline after RemoteViews has already written a new one.
             listOf("NotificationHeaderViewWrapper", "NotificationTemplateViewWrapper",
                 "NotificationConversationTemplateViewWrapper", "NotificationBigTextTemplateViewWrapper",
-                "NotificationBigPictureTemplateViewWrapper").forEach { name ->
+                "NotificationBigPictureTemplateViewWrapper", "NotificationDecoratedCustomViewWrapper").forEach { name ->
                 val method = loader.loadClass(path + name).getDeclaredMethod("onContentUpdated", row)
                 observe(method, "bind-$name") { chain, phase ->
                     val owner = requireNotNull(chain.thisObject)

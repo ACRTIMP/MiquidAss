@@ -91,6 +91,19 @@ The compile SDK is 37, as required by the official API/service 102 artifacts;
 private SystemUI internals are still resolved reflectively at runtime.
 The official libxposed API is **compileOnly** and must not be bundled.
 
+## Signed APK builds
+
+Add repository Actions secrets `KEYSTORE_BASE64` (the keystore file encoded as Base64),
+`KEYSTORE_PASSWORD`, `KEY_ALIAS`, and `KEY_PASSWORD`. Do not commit the keystore or passwords.
+In Actions → **Build and verify** → **Run workflow**, select the desired branch and enable
+**Build with the permanent release key (APK artifact only)**. Download `MiquidAss-signed`
+after tests, lint, packaging and signature verification pass. The decoded keystore is temporary
+and deleted when the signing step exits. This does not create a GitHub Release.
+
+Normal pushes and unsigned manual runs still produce `MiquidAss-test` using the CI debug key,
+without requiring secrets. Switching from a test key to the permanent key may require uninstalling
+the test APK first. Keep the same permanent key for future in-place updates.
+
 ## Layout
 
 * `app`: user interface, local settings and framework-service configuration writer.

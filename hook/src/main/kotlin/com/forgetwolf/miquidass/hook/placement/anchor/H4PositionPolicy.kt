@@ -41,12 +41,19 @@ internal object H4PositionPolicy {
     /** Busy consumers still consume origin-target. Keep the host target decision,
      * but do not revert just its origin to the bottom-anchored coordinate system.
      * This neither clamps gesture offsets nor chooses a new animation endpoint. */
-    fun coordinateOnly(top: Int, hostTarget: Float): Position? {
+    fun coordinateOnly(top: Int, hostTarget: Float, screenStart: Int? = null): Position? {
         if (top < 0 || !validTarget(hostTarget)) return null
         val delta = top.toFloat() - hostTarget
         if (!delta.isFinite() || delta.toDouble() < Int.MIN_VALUE.toDouble() ||
             delta.toDouble() > Int.MAX_VALUE.toDouble()) return null
-        return Position(top, hostTarget, delta.toInt())
+        val desired = delta.toInt()
+        if (screenStart != null) {
+            val step = (top.toFloat() - screenStart.toFloat()) - hostTarget
+            if (!step.isFinite() || step.toDouble() < Int.MIN_VALUE.toDouble() ||
+                step.toDouble() > Int.MAX_VALUE.toDouble() ||
+                screenStart.toLong() + step.toInt().toLong() != desired.toLong()) return null
+        }
+        return Position(top, hostTarget, desired)
     }
 
     fun validTarget(value: Float) = value.isFinite() && value != Float.MAX_VALUE

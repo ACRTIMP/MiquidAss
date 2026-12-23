@@ -104,16 +104,17 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
     }
     private data class Selected(val owner: KeyguardPlacementOwner, val top: Int)
     /** Root geometry is a source, not an acknowledgement of downstream Flow publication. */
-    private fun selected(vm: Any, listOnly: Boolean = false, trace: H4ScreenTrace.Call? = null,
+    private fun selected(vm: Any, interactive: Boolean = false, trace: H4ScreenTrace.Call? = null,
                          qualification: H4AnchorPolicy.Qualification = H4AnchorPolicy.Qualification.ORDINARY): Selected? {
-        check(!listOnly || qualification == H4AnchorPolicy.Qualification.ORDINARY)
-        if (listOnly && (disableScroll || mode(vm) != "LIST")) return null
+        check(!interactive || qualification == H4AnchorPolicy.Qualification.ORDINARY)
+        val configuredMode = mode(vm)
+        if (interactive && (disableScroll || configuredMode !in setOf("LIST", "NUMBER"))) return null
         val space = geometry(vm, diagnose = true, trace = trace, qualification = qualification) ?: return null
         trace?.stage = "selection.owner"
         val hostRefactor = refactor(vm)
         val view = stack(vm)
         // updateTop/fling consume NSSL-local padding; VM/position consumers use root coordinates.
-        val publication = if (listOnly) sharedPublications[vm]
+        val publication = if (interactive) sharedPublications[vm]
             ?: return skip("shared-transform-unobserved") else null
         if (publication != null && (publication.shared.get() == null ||
             publication.refactor.get() !== hostRefactor || publication.stack.get() !== view))
@@ -123,11 +124,11 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
         val top = if (publication != null) H4AnchorPolicy.gestureTop(space, publication.geometry,
             (access.call(view, "getTopPadding") as Number).toInt())
             ?: return skip("gesture-padding-transition") else space.top.toInt()
-        val bounds = localBounds.newInstance(if (listOnly) top.toFloat() else space.top, space.bottom, false)
+        val bounds = localBounds.newInstance(if (interactive) top.toFloat() else space.top, space.bottom, false)
         val owner = KeyguardPlacementOwner(vm, hostRefactor, view, bounds, {
             refactor(vm) === hostRefactor && stack(vm) === view &&
                 geometry(vm, trace = trace, recheck = true, qualification = qualification) == space &&
-                (!listOnly || (sharedPublications[vm] === publication &&
+                (!interactive || (mode(vm) == configuredMode && sharedPublications[vm] === publication &&
                     publication?.shared?.get() != null &&
                     (access.call(view, "getTopPadding") as Number).toInt() == top))
         }, ::report, rootTop = space.top)
@@ -228,7 +229,9 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             after(calculatedTop, "container-prediction") { chain, original ->
                 val calculator = requireNotNull(chain.thisObject)
                 val vm = vmFromRefactor(access.lazy(access.field(calculator, "notifContainerRefactor")))
-                val current = selected(vm, listOnly = true)
+                // This prediction override was validated for default LIST only; widening
+                // interaction ownership must not silently widen its layout semantics.
+                val current = if (mode(vm) == "LIST") selected(vm, interactive = true) else null
                 val candidate = (chain.getArg(0) as Number).toFloat()
                 val native = (original as? Number)?.toFloat()
                 if (current != null && ordinary(vm) && native != null && native.isFinite() && native != Float.MAX_VALUE &&
@@ -254,7 +257,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
             catch (error: LinkageError) { engine.failure("h4-anchor.consumers-link", error); null }
         if (consumers == null) { stateFeedback = null; feedbackHooks.close(); installed.close(); sharedPublications.clear(); return null }
         // Reuse the existing event protocol adapters, without restoring A/F/W or H3 capacity.
-        fun eventOwner(refactor: Any): KeyguardPlacementOwner? = selected(vmFromRefactor(refactor), listOnly = true)?.owner
+        fun eventOwner(refactor: Any): KeyguardPlacementOwner? = selected(vmFromRefactor(refactor), interactive = true)?.owner
         val events = try { TopEventTargetAdapter(engine, access, numberHandsUp = true) { owner, event ->
             if (event == com.forgetwolf.miquidass.hook.placement.port.TopEventTargetPolicy.Event.CLICK_SHOW_LIST)
                 feedback.clickCompleted(owner.vm)

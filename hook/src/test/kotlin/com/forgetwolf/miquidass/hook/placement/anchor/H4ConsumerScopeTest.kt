@@ -5,6 +5,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class H4ConsumerScopeTest {
+    @Test fun deferredNativeTargetCommitsBothCoordinatesOnceAfterStrategyReturns() {
+        val scope = H4ConsumerScope<Unit>(); val vm = Any(); var resolved = 0
+        scope.enter()
+        scope.prepareNative(vm) { target ->
+            resolved++
+            H4ConsumerScope.Frame(vm, Any(), H4PositionPolicy.coordinateOnly(769, target)!!, true)
+        }
+        assertNull(scope.current(vm))
+        scope.enter()
+        assertNull(scope.commitInternal(vm, 995f))
+        scope.exit()
+        assertNull(scope.commitInternal(Any(), 995f))
+        val frame = scope.commitInternal(vm, 995f)!!
+        assertEquals(-226, frame.position.desiredOwn)
+        assertSame(frame, scope.current(vm))
+        assertNull(scope.commitInternal(vm, 769f))
+        assertSame(frame, scope.current(vm))
+        assertEquals(1, resolved)
+        scope.exit(); assertFalse(scope.active)
+    }
+
+    @Test fun invalidOrThrowingDeferredStrategyCannotLeakOriginOrRetry() {
+        val scope = H4ConsumerScope<Unit>(); val vm = Any(); var calls = 0
+        scope.enter()
+        scope.prepareNative(vm) { calls++; error("failed owner recheck") }
+        try { scope.commitInternal(vm, 995f); fail() } catch (_: IllegalStateException) { }
+        assertNull(scope.current(vm)); assertNull(scope.commitInternal(vm, 995f))
+        assertEquals(1, calls)
+        scope.prepareNative(vm) { calls++; error("must not resolve invalid target") }
+        assertNull(scope.commitInternal(vm, Float.MAX_VALUE))
+        assertEquals(1, calls)
+        scope.exit()
+        scope.enter(); assertNull(scope.commitInternal(vm, 995f)); scope.exit()
+    }
     @Test fun anotherThreadCannotBorrowTheCurrentConsumer() {
         val scope = H4ConsumerScope<Unit>(); val vm = Any()
         scope.enter()
