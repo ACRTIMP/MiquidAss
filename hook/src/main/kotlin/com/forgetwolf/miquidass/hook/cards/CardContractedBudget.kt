@@ -51,7 +51,7 @@ internal class CardContractedBudget(
         }
     }
 
-    /** This preflight precedes every H3 HEADERLESS geometry application. */
+    /** This preflight precedes every managed contracted shell geometry application. */
     fun prepare(root: View, row: Any) {
         check(installed) { "contracted-budget-not-installed" }
         requireNotNull(content(row, root)) { "missing-contracted-content" }
@@ -86,7 +86,7 @@ internal class CardContractedBudget(
             val row = access.field(view, "mContainingNotification")
             val root = access.nullableField(view, "mContractedChild") as? View
             val marked = root != null && roots[root]?.get() === row
-            // A standard base root cannot be a Call/custom/Conversation or legacy nonstandard-ID branch.
+            // The base ID is necessary but not sufficient: eligible() must verify its managed shell family.
             val standard = root != null && root.tag == "base" && root.id == root.resources.getIdentifier(
                 "status_bar_latest_event_content", "id", "android")
             val allowed = marked && standard && content(row, requireNotNull(root)) === view && eligible(root)

@@ -143,26 +143,13 @@ internal class H4PositionConsumerAdapter(
             val coordinateOnly = !animationOwner && busy && hostTarget != null &&
                 (kind == H4PositionPolicy.Consumer.CONTENT ||
                     (kind == H4PositionPolicy.Consumer.DIRECT && fraction == 0f && !bypass))
-            // Default NUMBER owns its native strategy endpoints, including a temporary
-            // list after CLICK. Configured is not the current mode; do not pin its enum.
-            // Lambda9: 0=default refresh, 1=current-state reset, 2=screen refresh.
-            // All carry native strategy results; explicit clicks use Lambda14 instead.
-            val nativeEndpoint = mode == "NUMBER" && hostTarget != null
-            val result = (if (nativeEndpoint && !busy)
-                H4PositionPolicy.coordinateOnly(top, requireNotNull(hostTarget),
-                    if (kind == H4PositionPolicy.Consumer.SCREEN) own else null)
-                else if (coordinateOnly) H4PositionPolicy.coordinateOnly(top, requireNotNull(hostTarget))
+            val result = (if (coordinateOnly) H4PositionPolicy.coordinateOnly(top, requireNotNull(hostTarget))
                 else H4PositionPolicy.decide(kind, top, own, range, membersStable, busy)) ?: run {
                 trace?.reject(if (busy) "busy" else if (top < 0 || range < 0) "position-values" else "arithmetic")
                 return null
             }
-            trace?.put("nativeEndpoint", nativeEndpoint)
-            trace?.put("nativeTarget", hostTarget)
             trace?.stage = "recheck.selection"
-            if (!owner.stillSelected() ||
-                (access.value(access.field(access.field(vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name != mode) {
-                trace?.reject("recheck.selection-or-configured"); return null
-            }
+            if (!owner.stillSelected()) { trace?.reject("recheck.selection"); return null }
             trace?.stage = "recheck.own"
             if ((access.call(owner.stack, "getOwnScrollY") as Number).toInt() != own) {
                 trace?.reject("recheck.own"); return null
@@ -305,24 +292,6 @@ internal class H4PositionConsumerAdapter(
                 val kind = if (fullAod) H4PositionPolicy.Consumer.FULL_AOD_CONTENT else H4PositionPolicy.Consumer.CONTENT
                 val owner = if (fullAod) select(vm, kind, scope.observation) else null
                 val animator = if (fullAod) access.lazy(access.field(vm, "notificationScreenOnOffAnimator")) else null
-                val nativeDefault = (access.value(access.field(access.field(vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name == "NUMBER"
-                if (fullAod && nativeDefault && owner != null) {
-                    // No provisional own=0 decision: commit only after the unique internal
-                    // strategy result. The synchronous scope masks unrelated nested calls.
-                    scope.prepareNative(vm) { target ->
-                        val valid = owner.stillSelected() && owner.refactor === refactor &&
-                            access.lazy(access.field(refactor, "nssl")) === owner.stack &&
-                            access.lazy(access.field(vm, "notificationScreenOnOffAnimator")) === animator &&
-                            access.call(vm, "isFullAodEnabled") == true &&
-                            access.value(access.call(access.field(vm, "notificationInteractor"), "isInFullAod")) == true &&
-                            (access.value(access.field(access.field(vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name == "NUMBER"
-                        if (!valid) null else position(vm, refactor, kind, false,
-                            animationOwner = true, hostTarget = target)?.let {
-                            H4ConsumerScope.Frame(vm, refactor, it, true)
-                        }
-                    }
-                    return@scopedArguments ArgumentScope(null, Unit)
-                }
                 val decision = if ((!fullAod || owner != null) && (fullAod || H4PositionPolicy.validTarget(originalTarget)))
                     position(vm, refactor, kind, preserve = countsStable,
                         animationOwner = fullAod, hostTarget = if (fullAod) null else originalTarget) else null

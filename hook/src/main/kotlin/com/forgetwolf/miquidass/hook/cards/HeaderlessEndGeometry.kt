@@ -79,9 +79,13 @@ internal class HeaderlessEndGeometry(
     }
 
     /** Invalidate only the affected branch; forceLayout does not schedule another traversal. */
-    private fun invalidateMeasurement(main: View, previous: List<MeasureStamp> = emptyList()) {
+    private fun invalidateMeasurement(main: View, previous: List<MeasureStamp> = emptyList(),
+                                      decoratedShell: Boolean? = null) {
         val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<View, Boolean>())
-        val branches = listOfNotNull(main.androidView("text"), main.androidView("progress")) +
+        val decorated = decoratedShell ?: (columns[main]?.get()?.let { entries[it]?.wrapper?.get()?.javaClass?.simpleName } ==
+            "NotificationDecoratedCustomViewWrapper")
+        val branches = (if (decorated) listOfNotNull((main as? ViewGroup)?.getChildAt(0)) else
+            listOfNotNull(main.androidView("text"), main.androidView("progress"))) +
             previous.filter { it.affectedBranch }.mapNotNull { it.view.get() }
         for (branch in branches) {
             var child: View? = branch
@@ -113,7 +117,8 @@ internal class HeaderlessEndGeometry(
                 end.write(lp, restored.end)
                 lp.leftMargin = restored.left; lp.rightMargin = restored.right
                 changed = true
-                if (invalidate) invalidateMeasurement(main, e.stamps)
+                if (invalidate) invalidateMeasurement(main, e.stamps,
+                    e.wrapper.get()?.javaClass?.simpleName == "NotificationDecoratedCustomViewWrapper")
             }
         }
         e.margin = null
@@ -143,8 +148,9 @@ internal class HeaderlessEndGeometry(
         } finally {
             // Includes early returns and exceptions after restoration. Compare the final
             // constraint, not the temporary restore/reapply, to keep stable passes cached.
-            val text = root.androidView("text")
-            val progress = root.androidView("progress")
+            val decorated = e.wrapper.get()?.javaClass?.simpleName == "NotificationDecoratedCustomViewWrapper"
+            val text = if (decorated) null else root.androidView("text")
+            val progress = if (decorated) null else root.androidView("progress")
             val views = listOfNotNull(root, root.androidView("notification_headerless_view_row"),
                 root.androidView("notification_headerless_view_column"), main, text,
                 text?.parent as? View, progress,
@@ -169,11 +175,16 @@ internal class HeaderlessEndGeometry(
         val row = root.androidView("notification_headerless_view_row") as FrameLayout
         val column = root.androidView("notification_headerless_view_column") as LinearLayout
         val main = requireNotNull(e.main.get()) as LinearLayout
-        val text = root.androidView("text") as? TextView
+        val decorated = e.wrapper.get()?.javaClass?.simpleName == "NotificationDecoratedCustomViewWrapper"
+        if (decorated) {
+            val wrapped = access.nullableField(requireNotNull(e.wrapper.get()), "mWrappedView") as? View ?: return null
+            if (wrapped.parent !== main || main.getChildAt(0) !== wrapped) return null
+        }
+        val text = if (decorated) null else root.androidView("text") as? TextView
         val activeText = text?.takeIf { it.visibility != View.GONE }
         val carrier = activeText?.parent as? FrameLayout
-        val progress = root.androidView("progress")?.takeIf { it.visibility != View.GONE }
-        if (activeText == null && progress == null) return null
+        val progress = if (decorated) null else root.androidView("progress")?.takeIf { it.visibility != View.GONE }
+        if (!decorated && activeText == null && progress == null) return null
         val touch = root.androidView("expand_button_touch_container") as FrameLayout
         val button = root.androidView("expand_button") as FrameLayout
         require(row.javaClass == FrameLayout::class.java && touch.javaClass == FrameLayout::class.java &&
@@ -250,7 +261,14 @@ internal class HeaderlessEndGeometry(
                 commonMaximum - progressLp.marginStart - progressLp.marginEnd - progress.paddingStart - progress.paddingEnd)
         }
         val hostEnd = mainLp.marginEnd
-        val replacement = HeaderlessEndPolicy.margin(hostEnd, reserve.toInt(), branches)
+        // Decorated content owns all inner layout. Reserve the actual system button
+        // at the shell column only, without inspecting app IDs or compensating its padding.
+        val replacement = if (decorated) {
+            val value = maxOf(H3CardDimensions.read(root.context).contentMargin.toLong(),
+                reserve - colLp.marginEnd - column.paddingEnd)
+            require(value in 0..commonMaximum) { "decorated-end-no-body-width" }
+            value.toInt()
+        } else HeaderlessEndPolicy.margin(hostEnd, reserve.toInt(), branches)
             ?: error("end-no-valid-body-width")
         if (replacement != hostEnd) {
             val before = values(mainLp)

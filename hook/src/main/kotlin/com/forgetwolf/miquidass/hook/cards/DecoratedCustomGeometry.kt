@@ -63,6 +63,7 @@ internal class DecoratedCustomGeometry(private val access: HostAccess, private v
     }
 
     fun apply(p: Plan, d: H3CardDimensions) {
+        if (p.row != null) state.edit(p.root) { it.minimumHeight = d.headerlessMinimum }
         p.row?.let { state.params(it) { lp -> lp.margins(start = d.contentStart) } }
         // H3 buildCustomContentIntoTemplate explicitly uses the two-line vertical margin.
         p.carrier?.let { state.params(it) { lp -> lp.margins(top = d.double, bottom = d.double) } }

@@ -137,7 +137,9 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
             checkedReason(root) == null
         budget = try {
             CardContractedBudget(loader, access, engine, diagnostics) { root ->
-                appliedTemplates[root] == CardTemplate.HEADERLESS && role(root).contracted && checkedReason(root) == null
+                ((appliedTemplates[root] == CardTemplate.HEADERLESS && role(root).contracted) ||
+                    (decoratedRoots[root] == true && role(root) == CardRole.PRIVATE_CONTRACTED)) &&
+                    checkedReason(root) == null
             }
         } catch (error: Exception) {
             engine.failure("native-cards.budget-contract", error); null
@@ -237,6 +239,7 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         decorated.prepare(owner, root, currentRole) else null
                     if (custom == null) exitGeometry(root) else {
                         require(buttons.unsupportedReason(custom.button) == null) { "unsupported-decorated-button" }
+                        if (currentRole == CardRole.PRIVATE_CONTRACTED) requireNotNull(budget).prepare(root, host)
                         val headerPlan = if (custom.header != null) headerGeometry.prepare(owner, host, dimensions) else null
                         stage = "decorated-apply"
                         decorated.apply(custom, dimensions)
@@ -244,6 +247,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         icons.apply(custom.icon, dimensions)
                         iconRoots[custom.icon] = WeakReference(root)
                         decoratedRoots[root] = true
+                        if (currentRole == CardRole.PRIVATE_CONTRACTED) requireNotNull(budget).publish(root, host)
+                        else budget?.withdraw(root)?.let { budget?.refresh(it) }
                         bodyApplied = true
                         geometryReason = "none"
                         diagnostics.record(root, "geometry", "source=$source role=$currentRole template=DECORATED_CUSTOM " +
@@ -287,7 +292,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
                         exitButton(root); engine.failure("native-cards.button-link", error)
                     }
                 } else exitButton(root)
-                if (bodyApplied && buttonApplied && template == CardTemplate.HEADERLESS)
+                if (bodyApplied && buttonApplied && (template == CardTemplate.HEADERLESS ||
+                    (decoratedRoots[root] == true && currentRole == CardRole.PRIVATE_CONTRACTED)))
                     endGeometry?.register(root, host, owner)
                 else endGeometry?.withdraw(root)
                 // Pair only after both outer geometry and internal button adaptation have ended.
@@ -310,7 +316,8 @@ class Hyper3NativeCardHook(private val engine: BaseHook) {
         lifecycle = CardReapplyLifecycle(access, diagnostics, builder, ::exit) { owner, source -> apply(owner, null, source) }
         endGeometry = try {
             HeaderlessEndGeometry(loader, access, engine, diagnostics) { root ->
-                appliedTemplates[root] == CardTemplate.HEADERLESS && role(root) == CardRole.PRIVATE_CONTRACTED &&
+                (appliedTemplates[root] == CardTemplate.HEADERLESS || decoratedRoots[root] == true) &&
+                    role(root) == CardRole.PRIVATE_CONTRACTED &&
                     !updates.active(root) && !lifecycle.pending(root) && buttonEligible(root) && checkedReason(root) == null
             }
         } catch (error: Exception) { engine.failure("native-cards.end-contract", error); null }

@@ -92,7 +92,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
         trace?.stage = "${prefix}selection.mode"
         val currentMode = mode(vm)
         trace?.put("${prefix}mode", currentMode)
-        if (currentMode !in setOf("LIST", "STACK", "NUMBER")) {
+        if (currentMode != "LIST") {
             trace?.reject("${prefix}mode")
             if (diagnose) skip("geometry-mode value=$currentMode")
             return null
@@ -108,7 +108,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                          qualification: H4AnchorPolicy.Qualification = H4AnchorPolicy.Qualification.ORDINARY): Selected? {
         check(!interactive || qualification == H4AnchorPolicy.Qualification.ORDINARY)
         val configuredMode = mode(vm)
-        if (interactive && (disableScroll || configuredMode !in setOf("LIST", "NUMBER"))) return null
+        if (interactive && (disableScroll || configuredMode != "LIST")) return null
         val space = geometry(vm, diagnose = true, trace = trace, qualification = qualification) ?: return null
         trace?.stage = "selection.owner"
         val hostRefactor = refactor(vm)
@@ -190,6 +190,9 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                 val clock = clockRepository(access.lazy(access.field(boundsVm, "notifContainerViewModel")))
                 Triple(access.field(clock, "allInOneMinClockBottom"), access.field(clock, "isAllInOneTemplate"),
                     access.field(boundsVm, "scope"))
+            }, trigger = { factory ->
+                val vm = access.lazy(access.field(access.field(factory, "f\$2"), "notifContainerViewModel"))
+                access.field(access.field(vm, "settingsRepository"), "defaultState")
             }, transform = { factory, original, _, _ ->
                 val vm = access.lazy(access.field(access.field(factory, "f\$2"), "notifContainerViewModel"))
                 try {
@@ -201,10 +204,14 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                     val allInOne = access.value(access.field(clock, "isAllInOneTemplate")) as Boolean
                     val minimum = (access.value(access.field(clock, "allInOneMinClockBottom")) as Number).toFloat()
                     val space = if (access.value(access.call(vm, "isShowingKeyguardNotification")) == true &&
-                        mode(vm) in setOf("LIST", "STACK", "NUMBER"))
+                        mode(vm) == "LIST")
                         H4AnchorPolicy.resolveSpace(access.number(placeholder, "top"),
                             access.number(original, "bottom"), allInOne, minimum) else null
-                    if (space == null) { clockSpaces.remove(vm); original } else {
+                    if (space == null) {
+                        clockSpaces.remove(vm)
+                        sharedPublications.remove(vm)
+                        original
+                    } else {
                         clockSpaces[vm] = space
                         constructBounds.newInstance(space.top, space.bottom, access.field(original, "isAnimated"))
                     }
@@ -239,7 +246,7 @@ internal class H4AnchorHook(private val engine: BaseHook, private val disableScr
                     access.number(access.field(current.owner.stack, "mAmbientState"), "mOverScrollBottomAmount") == 0f &&
                     current.owner.stillSelected()) candidate else original
             }
-            report("geometry-installed source=host-bounds-producer publicationGate=false capacity=H4 compact=H4 content=H4 stacking=H4 range=H4 padding=H4 capacitySpace=H4 modes=LIST,STACK,NUMBER legacyAFW=false")
+            report("geometry-installed source=host-bounds-producer publicationGate=false capacity=H4 compact=H4 content=H4 stacking=H4 range=H4 padding=H4 capacitySpace=H4 modes=LIST legacyAFW=false")
         }?.let { handle -> AutoCloseable {
             clockFlow.close()
             try { handle.close() } finally { clockSpaces.clear() }
