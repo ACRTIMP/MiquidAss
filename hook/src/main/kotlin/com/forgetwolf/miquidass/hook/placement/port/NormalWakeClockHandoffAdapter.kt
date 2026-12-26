@@ -48,7 +48,6 @@ internal class NormalWakeClockHandoffAdapter(private val engine: BaseHook, priva
     }
     private fun same(t: Frame): Boolean {
         val panel = t.panel
-        if ((access.value(access.field(access.field(t.owner.vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name != "LIST") return false
         if (!main() || clock(panel) !== t.clock ||
             container(panel) !== t.container ||
             access.nullableField(panel, "notificationStackScrollLayout") !== t.owner.stack || !t.owner.stillSelected()) return false
@@ -116,7 +115,6 @@ internal class NormalWakeClockHandoffAdapter(private val engine: BaseHook, priva
                 if (clock.javaClass != clockType || !idle(clock) || !targetIdle()) return null
                 val stack = access.nullableField(panel, "notificationStackScrollLayout") ?: return null
                 val owner = select(stack) ?: return null
-                if ((access.value(access.field(access.field(owner.vm, "settingsRepository"), "defaultState")) as? Enum<*>)?.name != "LIST") return null
                 if (owner.stack !== stack) return null
                 val own = int(stack, "getOwnScrollY")
                 val range = int(stack, "getScrollRange")

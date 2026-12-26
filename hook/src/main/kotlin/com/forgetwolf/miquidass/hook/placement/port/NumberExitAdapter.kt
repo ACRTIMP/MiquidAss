@@ -42,8 +42,6 @@ internal class NumberExitAdapter(private val engine: BaseHook, private val acces
         val frames = updates.get() ?: return
         if (frames.isEmpty()) return
         val os = over(owner.stack, true)
-        // Static default NUMBER has a negative coordinate but no touch overscroll to project.
-        if (!os.isFinite() || os <= 0f) return
         val raw = (top.toLong() - own.toLong()).toInt().toFloat() - encoded
         if (!raw.isFinite() || raw.toDouble() !in 0.0..Int.MAX_VALUE.toDouble()) return
         val motion = NumberExitPolicy.click(os, raw.toInt()) ?: return

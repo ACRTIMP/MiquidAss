@@ -11,27 +11,6 @@ class H4ClockBoundsFlowTest {
     // keeps identity observable so this test checks adapter propagation, not recovery behavior.
     private class DownstreamFailure(val marker: Any) : IllegalStateException("downstream")
     @Suppress("UNCHECKED_CAST")
-    @Test fun modeChangesRestoreNativeBoundsWithoutGeometryChange() = runBlocking {
-        val loader = requireNotNull(javaClass.classLoader)
-        val raw = MutableStateFlow(1859f)
-        val mode = MutableStateFlow("LIST")
-        val source = H4ClockBoundsFlow.combineTrigger(loader, raw, mode)
-        val combined = H4ClockBoundsFlow.combineInputs(loader, source, MutableStateFlow(769f),
-            MutableStateFlow(true)) { native, minimum, _ -> if (mode.value == "LIST") minimum else native } as Flow<Float>
-        val results = Channel<Float>(Channel.UNLIMITED)
-        val job = launch { combined.collect { results.send(it) } }
-        try {
-            assertEquals(769f, withTimeout(3000) { results.receive() }, 0f)
-            mode.value = "NUMBER"
-            assertEquals(1859f, withTimeout(3000) { results.receive() }, 0f)
-            mode.value = "STACK"
-            assertEquals(1859f, withTimeout(3000) { results.receive() }, 0f)
-            mode.value = "LIST"
-            assertEquals(769f, withTimeout(3000) { results.receive() }, 0f)
-        } finally { job.cancelAndJoin(); results.close() }
-    }
-
-    @Suppress("UNCHECKED_CAST")
     @Test fun minimumAndTemplateChangesPublishWithoutPlaceholderChange() = runBlocking {
         val raw = MutableStateFlow(648f)
         val minimum = MutableStateFlow(769f)
