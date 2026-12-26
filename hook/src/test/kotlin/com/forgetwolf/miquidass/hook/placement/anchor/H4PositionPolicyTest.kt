@@ -5,6 +5,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class H4PositionPolicyTest {
+    @Test fun defaultNumberPreservesNativeEndpointAcrossDirectAndScreenStarts() {
+        // Captured mixed focus/normal SHOW_NUMBER: 1878 - 864 - 19 = 995.
+        for (start in listOf(-226, 0, 148, 473)) {
+            val p = H4PositionPolicy.coordinateOnly(769, 995f, start)!!
+            assertEquals(-226, p.desiredOwn)
+            assertEquals(-226, direct(p))
+            assertEquals(-226, screen(p, start))
+        }
+        // No-focus, focus-only and temporary clicked LIST endpoints stay distinct.
+        for (target in listOf(1859f, 995f, 769f, 621f)) {
+            val p = H4PositionPolicy.coordinateOnly(769, target, 0)!!
+            assertEquals(target, p.target, 0f)
+            assertEquals((769f - target).toInt(), screen(p, 0))
+        }
+    }
+
+    @Test fun screenNativeEndpointRejectsTruncationMismatchAndOverflow() {
+        // Direct truncates -0.5 to zero; screen from minus one publishes minus one.
+        assertNotNull(H4PositionPolicy.coordinateOnly(769, 769.5f))
+        assertNull(H4PositionPolicy.coordinateOnly(769, 769.5f, -1))
+        assertNull(H4PositionPolicy.coordinateOnly(769, Float.NaN, 0))
+        assertNull(H4PositionPolicy.coordinateOnly(769, Float.MAX_VALUE, 0))
+        assertNull(H4PositionPolicy.coordinateOnly(Int.MAX_VALUE, -10000f, 0))
+    }
     private fun direct(p: H4PositionPolicy.Position) = (p.origin.toFloat() - p.target).toInt()
     private fun screen(p: H4PositionPolicy.Position, start: Int) =
         start + ((p.origin.toFloat() - start.toFloat()) - p.target).toInt()

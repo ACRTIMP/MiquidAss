@@ -42,6 +42,8 @@ internal class NumberHandoffAdapter(private val engine: BaseHook, private val ac
         val stack = owner.stack
         val overMethod = stack.javaClass.getMethod("getCurrentOverScrollAmount", Boolean::class.javaPrimitiveType)
         val over = (overMethod.invoke(stack, true) as Number).toFloat()
+        // Only transfer a real touch overscroll animation, not a static NUMBER baseline.
+        if (!over.isFinite() || over <= 0f) return
         val bottom = (overMethod.invoke(stack, false) as Number).toFloat()
         if (bottom != 0f) return
         val raw = (top.toLong() - own.toLong()).toInt().toFloat() - argument
