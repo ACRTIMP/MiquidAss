@@ -19,8 +19,9 @@ internal class NotificationTemplateDiag(private val engine: BaseHook) {
     private val generations = WeakHashMap<View, Long>()
     private val pending = WeakHashMap<View, Sample>()
     private var closed = false
-    private val tags = setOf("headsUp", "bigText", "bigPicture")
+    private val tags = setOf("headsUp", "compactHUN", "compactMessagingHUN", "bigText", "bigPicture")
     private val wrappers = setOf("NotificationTemplateViewWrapper",
+        "NotificationCompactHeadsUpTemplateViewWrapper", "NotificationCompactMessagingTemplateViewWrapper",
         "NotificationBigTextTemplateViewWrapper", "NotificationBigPictureTemplateViewWrapper")
 
     fun install(loader: ClassLoader): AutoCloseable? {
@@ -32,12 +33,13 @@ internal class NotificationTemplateDiag(private val engine: BaseHook) {
                 if (result != null) capture(result, chain.getArg(2), "wrap")
                 result
             }
-            wrappers.forEach { name ->
-                val type = loader.loadClass(path + "wrapper." + name)
-                observe(type.getDeclaredMethod("onContentUpdated", row), "update-$name") { chain, phase ->
+            wrappers.map { name -> loader.loadClass(path + "wrapper." + name)
+                .getMethod("onContentUpdated", row) }.distinct().forEachIndexed { index, method ->
+                observe(method, "update-$index") { chain, phase ->
                     // Subclasses are observed after their own override, not halfway through super.
                     val owner = chain.thisObject
-                    if (phase == "after" && owner != null && owner.javaClass == type)
+                    if (phase == "after" && owner != null &&
+                        owner.javaClass.getMethod("onContentUpdated", row).declaringClass == method.declaringClass)
                         capture(owner, chain.getArg(0), "content")
                 }
             }
@@ -114,7 +116,7 @@ internal class NotificationTemplateDiag(private val engine: BaseHook) {
             "density=${root.resources.displayMetrics.density} headerHeight=${header?.height} " +
             "headerLpHeight=${header?.layoutParams?.height} expanderLpHeight=${button?.layoutParams?.height} " +
             "expanderMeasuredHeight=${button?.measuredHeight}"
-        val identity = if (tag == "headsUp") "" else " wrapperViewFound=${actual != null} " +
+        val identity = if (tag in setOf("headsUp", "compactHUN", "compactMessagingHUN")) "" else " wrapperViewFound=${actual != null} " +
             "wrapperViewId=${actual?.id} namedViewId=${named?.id} " +
             "wrapperMatchesNamed=${if (actual == null || named == null) "unknown" else (actual === named).toString()}"
         val specific = when (tag) {

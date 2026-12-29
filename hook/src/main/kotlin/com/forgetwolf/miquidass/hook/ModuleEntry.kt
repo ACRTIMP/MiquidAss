@@ -16,6 +16,7 @@ import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.NumberResetDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationIdentityDiag
 import com.forgetwolf.miquidass.hook.diagnostics.NotificationTemplateDiag
+import com.forgetwolf.miquidass.hook.diagnostics.HeadsUpLifecycleDiag
 import com.forgetwolf.miquidass.hook.diagnostics.WallpaperDiag
 import com.forgetwolf.miquidass.hook.diagnostics.WallpaperStartupDiag
 import com.forgetwolf.miquidass.hook.cards.Hyper3NativeCardHook
@@ -41,6 +42,7 @@ class ModuleEntry : XposedModule() {
     private var colorRecovery: AutoCloseable? = null
     private var notificationIdentity: AutoCloseable? = null
     private var notificationTemplates: AutoCloseable? = null
+    private var headsUpLifecycle: AutoCloseable? = null
     private var disableScroll: AutoCloseable? = null
     private var nativeCards: AutoCloseable? = null
     private var p0Experiment: AutoCloseable? = null
@@ -193,6 +195,9 @@ class ModuleEntry : XposedModule() {
                 try { notificationTemplates = NotificationTemplateDiag(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("template-diagnostics.initialize", error) }
                 catch (error: LinkageError) { engine.failure("template-diagnostics.link", error) }
+                try { headsUpLifecycle = HeadsUpLifecycleDiag(engine).install(param.classLoader) }
+                catch (error: Exception) { engine.failure("hun-diagnostics.initialize", error) }
+                catch (error: LinkageError) { engine.failure("hun-diagnostics.link", error) }
                 try {
                     notificationIdentity = NotificationIdentityDiag(engine).install(param.classLoader)
                     android.util.Log.i("MiquidAssDiag", "alpha16 cardIdentityInstalled=${notificationIdentity != null}")

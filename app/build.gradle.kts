@@ -15,8 +15,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 75
-        versionName = "1.0.15-code72-list-anchor"
+        versionCode = 76
+        versionName = "1.0.16-hun-diagnostics"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.
