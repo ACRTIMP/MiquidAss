@@ -65,7 +65,7 @@ class ConfigurationTest {
     }
 
     @Test fun booleanPayloadRoundTripsAllFeatureCombinations() {
-        for (bits in 0 until 64) {
+        for (bits in 0 until 128) {
             val snapshot = SettingsSnapshot(
                 topDown = bits and 1 != 0,
                 legacyNative = bits and 2 != 0,
@@ -73,10 +73,21 @@ class ConfigurationTest {
                 disableKeyguardScroll = bits and 8 != 0,
                 lockscreenWhiteTextFix = bits and 16 != 0,
                 hideLockscreenFingerprint = bits and 32 != 0,
+                nativeMotionExperiment = bits and 64 != 0,
             )
             val values = snapshot.booleans() + (Configuration.SCHEMA to Configuration.VERSION)
             assertEquals(snapshot, SettingsSnapshot.decode(values))
         }
+    }
+
+    @Test fun nativeMotionExperimentDefaultsOffAndRejectsMalformedOrUnknownSchema() {
+        val existing = mapOf(Configuration.SCHEMA to 1, Configuration.TOP_DOWN to true)
+        assertFalse(SettingsSnapshot.decode(existing).nativeMotionExperiment)
+        assertEquals(SettingsSnapshot(topDown = true, nativeMotionExperiment = true),
+            SettingsSnapshot.decode(existing + (Configuration.NATIVE_MOTION_EXPERIMENT to true)))
+        assertFalse(SettingsSnapshot.decode(existing + (Configuration.NATIVE_MOTION_EXPERIMENT to "true")).nativeMotionExperiment)
+        assertEquals(SettingsSnapshot(), SettingsSnapshot.decode(mapOf(Configuration.SCHEMA to 999,
+            Configuration.NATIVE_MOTION_EXPERIMENT to true)))
     }
 
     @Test fun fingerprintHidingIsIndependentOptInAndRejectsMalformedOrUnknownSchema() {

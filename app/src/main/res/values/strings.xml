@@ -53,4 +53,7 @@
     <string name="usage_title">使用说明</string>
     <string name="usage_restart">保存开关后，请自行重启 SystemUI 。</string>
     <string name="usage_recovery">恢复方式：关闭开关并重启 SystemUI；也可直接在框架中停用模块。</string>
+    <string name="section_experiments">实验</string>
+    <string name="native_motion_experiment_title">原生坐标实验</string>
+    <string name="native_motion_experiment_description">仅验证无媒体、滚动范围足够的 LIST 通知场景。需开启“锁屏通知锚点回归”；启用后替代旧锚点路线，其他场景交还系统。默认关闭，切换后需重启 SystemUI。</string>
 </resources>

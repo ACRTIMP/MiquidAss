@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
                     onDisableScrollChanged = repository::setDisableKeyguardScroll,
                     onLockscreenWhiteTextFixChanged = repository::setLockscreenWhiteTextFix,
                     onHideLockscreenFingerprintChanged = repository::setHideLockscreenFingerprint,
+                    onNativeMotionExperimentChanged = repository::setNativeMotionExperiment,
                 )
             }
         }

@@ -11,6 +11,7 @@ import com.forgetwolf.miquidass.hook.engine.BaseHook
 // Retained for source comparison; no longer installed.
 // import com.forgetwolf.miquidass.hook.placement.Hyper3PlacementHook
 import com.forgetwolf.miquidass.hook.placement.anchor.H4AnchorHook
+import com.forgetwolf.miquidass.hook.placement.anchor.NativeMotionExperimentHook
 import com.forgetwolf.miquidass.hook.diagnostics.ClockStateDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.GeometryTraceDiagnostics
 import com.forgetwolf.miquidass.hook.diagnostics.NumberResetDiagnostics
@@ -76,7 +77,7 @@ class ModuleEntry : XposedModule() {
             val snapshot = SettingsSnapshot.decode(preferences.all)
             android.util.Log.i("MiquidAssDiag", "alpha16 configuration topDown=${snapshot.topDown} nativeCards=${snapshot.legacyNative} disableScroll=${snapshot.disableKeyguardScroll} whiteTextFix=${snapshot.lockscreenWhiteTextFix}")
             engine.log("loaded; sdk=${Build.VERSION.SDK_INT}; requested=$snapshot; configuration is latched until SystemUI restart")
-            engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; legacyStageIgnored=true; placementRoute=H4_ANCHOR")
+            engine.log("p0 requestedStage=${BuildConfig.P0_STAGE} topDown=${snapshot.topDown}; legacyStageIgnored=true; placementRoute=${if (snapshot.nativeMotionExperiment) "NATIVE_MOTION_EXPERIMENT" else "H4_ANCHOR"}")
             if (audit.placement && snapshot.topDown && Build.VERSION.SDK_INT == 37) {
                 // 2026-12-05: H4 capacity/compact/content/stacking + top anchor inputs.
                 // Old H3 capacity and P0 A/F/W are retained below, but cannot run together.
@@ -86,11 +87,13 @@ class ModuleEntry : XposedModule() {
                 try { maskStartup = MaskStartupHook(engine).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("mask-startup.initialize", error) }
                 catch (error: LinkageError) { engine.failure("mask-startup.link", error) }
-                try { installed = H4AnchorHook(engine, effectiveDisableScroll, audit.diagnostics).install(param.classLoader) }
+                try { installed = if (snapshot.nativeMotionExperiment)
+                    NativeMotionExperimentHook(engine, effectiveDisableScroll).install(param.classLoader)
+                else H4AnchorHook(engine, effectiveDisableScroll, audit.diagnostics).install(param.classLoader) }
                 catch (error: Exception) { engine.failure("h4-anchor.initialize", error) }
                 catch (error: LinkageError) { engine.failure("h4-anchor.link", error) }
                 if (installed == null) { maskStartup?.close(); maskStartup = null }
-                engine.log("placementRoute=H4_ANCHOR installed=${installed != null} legacyAFWInstalled=false")
+                engine.log("placementRoute=${if (snapshot.nativeMotionExperiment) "NATIVE_MOTION_EXPERIMENT" else "H4_ANCHOR"} installed=${installed != null} legacyAFWInstalled=false")
                 /* Retired installation path (do not enable alongside H4AnchorHook):
                 val placement = Hyper3PlacementHook(engine)
                 try { installed = placement.install(param.classLoader) }

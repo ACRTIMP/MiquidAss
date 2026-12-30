@@ -88,6 +88,8 @@ class SettingsRepository(context: Context) : XposedServiceHelper.OnServiceListen
         }
     }
 
+    fun setNativeMotionExperiment(enabled: Boolean) = update { it.copy(nativeMotionExperiment = enabled) }
+
     fun setTopDown(enabled: Boolean) = update { it.copy(topDown = enabled) }
 
     fun setDisableKeyguardScroll(enabled: Boolean) = update { it.copy(disableKeyguardScroll = enabled) }

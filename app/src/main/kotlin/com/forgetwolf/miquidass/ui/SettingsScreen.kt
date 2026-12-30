@@ -26,7 +26,8 @@ import com.forgetwolf.miquidass.config.NotificationCardStyle
 fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
     onNativeChanged: (Boolean) -> Unit, onWallpaperFixChanged: (Boolean) -> Unit,
     onDisableScrollChanged: (Boolean) -> Unit, onLockscreenWhiteTextFixChanged: (Boolean) -> Unit,
-    onHideLockscreenFingerprintChanged: (Boolean) -> Unit) {
+    onHideLockscreenFingerprintChanged: (Boolean) -> Unit,
+    onNativeMotionExperimentChanged: (Boolean) -> Unit) {
     var showOther by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = showOther) { showOther = false }
     Scaffold(topBar = {
@@ -61,7 +62,7 @@ fun SettingsScreen(state: SettingsState, onTopDownChanged: (Boolean) -> Unit,
             .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)) {
             if (showOther) {
-                OtherSettings(state, onWallpaperFixChanged, onLockscreenWhiteTextFixChanged, onHideLockscreenFingerprintChanged)
+                OtherSettings(state, onWallpaperFixChanged, onLockscreenWhiteTextFixChanged, onHideLockscreenFingerprintChanged, onNativeMotionExperimentChanged)
             } else {
                 Text(stringResource(R.string.home_headline), style = MaterialTheme.typography.headlineMedium)
                 Text(stringResource(R.string.experimental_version, BuildConfig.VERSION_NAME),
@@ -107,7 +108,8 @@ private fun FrameworkStatus(state: SettingsState) {
 @Composable
 private fun OtherSettings(state: SettingsState, onWallpaperFixChanged: (Boolean) -> Unit,
                           onLockscreenWhiteTextFixChanged: (Boolean) -> Unit,
-                          onHideLockscreenFingerprintChanged: (Boolean) -> Unit) {
+                          onHideLockscreenFingerprintChanged: (Boolean) -> Unit,
+                          onNativeMotionExperimentChanged: (Boolean) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionTitle(stringResource(R.string.section_fingerprint))
         SettingSwitch(stringResource(R.string.hide_fingerprint_title), stringResource(R.string.hide_fingerprint_description),
@@ -125,6 +127,12 @@ private fun OtherSettings(state: SettingsState, onWallpaperFixChanged: (Boolean)
         SectionTitle(stringResource(R.string.section_wallpaper))
         SettingSwitch(stringResource(R.string.wallpaper_fix_title), stringResource(R.string.wallpaper_fix_description),
             state.settings.wallpaperFix, true, onWallpaperFixChanged)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionTitle(stringResource(R.string.section_experiments))
+        SettingSwitch(stringResource(R.string.native_motion_experiment_title),
+            stringResource(R.string.native_motion_experiment_description),
+            state.settings.nativeMotionExperiment, true, onNativeMotionExperimentChanged)
     }
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
