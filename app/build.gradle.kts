@@ -15,8 +15,8 @@ android {
         applicationId = "com.forgetwolf.miquidass"
         minSdk = 34
         targetSdk = 35
-        versionCode = 77
-        versionName = "1.0.17-native-motion-experiment"
+        versionCode = 78
+        versionName = "1.0.18-native-motion-diagnostics"
     }
     buildFeatures { compose = true; buildConfig = true }
     // Ship the project license texts and scope notice with standalone APK artifacts.
